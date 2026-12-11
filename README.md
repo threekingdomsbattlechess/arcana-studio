@@ -29,7 +29,7 @@ L'éditeur fonctionne **sans aucune variable d'environnement**. Pour activer l'I
 
 1. Copiez `.env.example` en `.env.local` (ce fichier est ignoré par git ; ne le partagez jamais).
 2. Renseignez vos propres clés :
-   - `ANTHROPIC_API_KEY` : modèle conversationnel Claude (assistant, modifications, création de cartes et de cadres, analyse de références, textes). Clé à créer dans la console Claude (platform.claude.com). Modèle par défaut : `claude-opus-5-5` (modifiable avec `ANTHROPIC_MODEL`).
+   - `ANTHROPIC_API_KEY` : modèle conversationnel Claude (assistant, modifications, création de cartes et de cadres, analyse de références, textes). Clé à créer dans la console Claude (platform.claude.com). Modèle par défaut : `claude-opus-5-5` (modifiable avec `ANTHROPIC_MODEL`). Si la console refuse avec « This API key is not scoped to a workspace », votre clé est rattachée à l'organisation : ajoutez `ANTHROPIC_WORKSPACE_ID` (identifiant `wrkspc_…`, colonne ID de la page Paramètres → Workspaces de la console) ou créez une clé dans un workspace.
    - `OPENAI_API_KEY` : génération et retouche d'images (API Images d'OpenAI). Modèle par défaut : `gpt-image-2.5-sunburst` (modifiable avec `OPENAI_IMAGE_MODEL`).
    - Les deux sont indépendantes : avec une seule, l'autre partie est simplement signalée « indisponible ».
 3. Si le serveur est accessible par d'autres personnes, définissez `AI_ACCESS_CODE` : chaque navigateur devra saisir ce code (Paramètres → Code d'accès IA) avant d'utiliser l'IA. Les requêtes sont aussi limitées par adresse IP (`AI_RATE_LIMIT_PER_MINUTE`, 20 par défaut).

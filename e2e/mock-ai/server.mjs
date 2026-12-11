@@ -191,7 +191,10 @@ export function startMockAi(port = 0) {
       const raw = await readBody(req);
       if (url.pathname === "/v1/messages") {
         const auth = req.headers["x-api-key"] ?? String(req.headers.authorization ?? "").replace(/^Bearer /, "");
-        if (auth !== MOCK_KEY) return send(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } });
+        if (auth !== MOCK_KEY && auth !== `${MOCK_KEY}-org`) return send(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } });
+        if (auth === `${MOCK_KEY}-org` && !req.headers["anthropic-workspace-id"]) {
+          return send(400, { type: "error", error: { type: "invalid_request_error", message: "This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use." } });
+        }
         const body = JSON.parse(raw.toString("utf8"));
         const keys = schemaKeys(body);
         let out;
@@ -204,7 +207,7 @@ export function startMockAi(port = 0) {
         else if (keys.includes("elements")) [task, out] = ["analyze", analysisPlan(body)];
         else if (keys.includes("balanceNotes")) [task, out] = ["text", textPlan()];
         else return send(400, { type: "error", error: { type: "invalid_request_error", message: "schéma inattendu" } });
-        log.push({ api: "messages", task, model: body.model, beta: String(req.headers["anthropic-beta"] ?? "") || null, fallbacks: body.fallbacks ?? null, effort: body.output_config?.effort ?? null });
+        log.push({ api: "messages", task, workspace: req.headers["anthropic-workspace-id"] ?? null, model: body.model, beta: String(req.headers["anthropic-beta"] ?? "") || null, fallbacks: body.fallbacks ?? null, effort: body.output_config?.effort ?? null });
         return send(200, {
           id: `msg_mock_${log.length}`,
           type: "message",

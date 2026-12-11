@@ -20,7 +20,7 @@ import { POST as edit } from "@/app/api/ai/image/edit/route";
 import { GET as status } from "@/app/api/ai/status/route";
 
 let mock: MockAi;
-const ENV_KEYS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "ANTHROPIC_FALLBACKS", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_CHAT_MODEL", "AI_CHAT_PROVIDER", "AI_IMAGE_PROVIDER", "AI_ACCESS_CODE", "AI_RATE_LIMIT_PER_MINUTE"];
+const ENV_KEYS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", "ANTHROPIC_FALLBACKS", "ANTHROPIC_WORKSPACE_ID", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_CHAT_MODEL", "AI_CHAT_PROVIDER", "AI_IMAGE_PROVIDER", "AI_ACCESS_CODE", "AI_RATE_LIMIT_PER_MINUTE"];
 
 function clearEnv() {
   for (const k of ENV_KEYS) delete process.env[k];
@@ -113,6 +113,17 @@ describe("système A via le SDK Anthropic", () => {
     const res = await assist(post({ instruction: "Mets le contour extérieur en noir", context: ctx().context }));
     expect(res.status).toBe(502);
     expect((await res.json()).error).toMatch(/Clé Anthropic refusée/);
+  });
+
+  it("clé rattachée à l'organisation : sans ANTHROPIC_WORKSPACE_ID, message clair ; avec, l'en-tête est envoyé", async () => {
+    process.env.ANTHROPIC_API_KEY = `${MOCK_KEY}-org`;
+    const res = await assist(post({ instruction: "Mets le contour extérieur en noir", context: ctx().context }));
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toMatch(/ANTHROPIC_WORKSPACE_ID/);
+    process.env.ANTHROPIC_WORKSPACE_ID = "wrkspc_01TestWorkspace";
+    const ok = await assist(post({ instruction: "Mets le contour extérieur en noir", context: ctx().context }));
+    expect(ok.status).toBe(200);
+    expect(mock.log.at(-1)).toMatchObject({ api: "messages", workspace: "wrkspc_01TestWorkspace" });
   });
 
   it("valide les requêtes entrantes", async () => {

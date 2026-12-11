@@ -22,6 +22,8 @@ export class AnthropicProvider implements StructuredProvider {
     this.client = new Anthropic({
       ...(cfg.apiKey ? { apiKey: cfg.apiKey } : {}),
       ...(cfg.baseUrl ? { baseURL: cfg.baseUrl } : {}),
+      // Clé rattachée à l'organisation : chaque requête doit nommer son workspace.
+      ...(cfg.workspaceId ? { defaultHeaders: { "anthropic-workspace-id": cfg.workspaceId } } : {}),
       maxRetries: 2,
       timeout: 180_000,
     });
@@ -49,6 +51,13 @@ export class AnthropicProvider implements StructuredProvider {
     } catch (e) {
       if (e instanceof Anthropic.AuthenticationError) throw new AiProviderError("Clé Anthropic refusée (ANTHROPIC_API_KEY).", "provider_error", 502);
       if (e instanceof Anthropic.RateLimitError) throw new AiProviderError("Limite de requêtes du fournisseur atteinte, réessayez dans un instant.", "provider_error", 429);
+      if (e instanceof Anthropic.BadRequestError && /anthropic-workspace-id|scoped to a workspace/i.test(e.message)) {
+        throw new AiProviderError(
+          "Votre clé Anthropic est rattachée à l'organisation et non à un workspace : renseignez ANTHROPIC_WORKSPACE_ID (identifiant wrkspc_… visible dans la console Claude, Paramètres → Workspaces) ou utilisez une clé créée dans un workspace.",
+          "provider_error",
+          502,
+        );
+      }
       if (e instanceof Anthropic.BadRequestError) throw new AiProviderError(`Requête refusée par le fournisseur : ${e.message}`, "provider_error", 502);
       if (e instanceof Anthropic.APIError) throw new AiProviderError(`Erreur du fournisseur (${e.status ?? "réseau"}) : ${e.message}`, "provider_error", 502);
       throw new AiProviderError(`Fournisseur injoignable : ${e instanceof Error ? e.message : String(e)}`, "provider_error", 502);

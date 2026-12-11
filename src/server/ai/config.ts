@@ -29,6 +29,8 @@ export interface ChatConfig {
   baseUrl: string | undefined;
   /** Repli côté serveur en cas de refus (Anthropic) : "default" ou "off" */
   fallbacks: "default" | "off";
+  /** Workspace Anthropic (en-tête anthropic-workspace-id), requis pour une clé rattachée à l'organisation */
+  workspaceId?: string;
 }
 
 export interface ImageConfig {
@@ -53,6 +55,7 @@ export function chatConfig(): ChatConfig | { error: string } {
       apiKey: anthropicKey,
       baseUrl: env("ANTHROPIC_BASE_URL"),
       fallbacks: env("ANTHROPIC_FALLBACKS") === "off" ? "off" : "default",
+      workspaceId: env("ANTHROPIC_WORKSPACE_ID"),
     };
   }
   const openaiKey = env("OPENAI_API_KEY");
