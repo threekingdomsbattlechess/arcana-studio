@@ -10,7 +10,7 @@ import { PNG } from "pngjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { layersOf, readProject, selectLayer, setField, type AnyLayer } from "./helpers";
+import { layersOf, makeTestPng, readProject, selectLayer, setField, type AnyLayer } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${process.env.MOCK_AI_PORT ?? 3399}`;
 
@@ -288,6 +288,45 @@ test("cadre en image : Claude rédige les briefs, OpenAI dessine, fenêtre déco
   const at = (fx: number, fy: number) => png.data[(png.width * Math.round(png.height * fy) + Math.round(png.width * fx)) * 4 + 3];
   expect(at(0.5, 0.3)).toBe(0);
   expect(at(0.5, 0.65)).toBe(255);
+});
+
+test("créer une carte avec un cadre généré : image importée dans la fenêtre, sous le cadre", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("start-ai-frames").click();
+  await page.getByTestId("ai-frames-prompt").fill("Cadre en argent ciselé");
+  await page.getByTestId("ai-frames-count").selectOption("1");
+  await page.getByTestId("ai-frames-run").click();
+  await expect(page.getByTestId("ai-frame-candidate")).toHaveCount(1, { timeout: 20_000 });
+  await page.getByTestId("ai-frame-use").first().click();
+  await expect(page.getByTestId("frame-mode")).toBeVisible();
+  const frameLayers = (await readProject(page)).project.cards[0]!.faces[0]!.layers as AnyLayer[];
+  const window = frameLayers[0]!;
+
+  await page.getByTestId("create-card-from-frame").click();
+  await expect(page.getByTestId("frame-mode")).toBeHidden();
+  await expect(page.getByText("Carte créée avec ce cadre")).toBeVisible();
+  let { project } = await readProject(page);
+  expect((project as unknown as { kind: string }).kind).toBe("card");
+  let layers = project.cards[0]!.faces[0]!.layers as AnyLayer[];
+  expect(layers[0]).toMatchObject({ name: "Zone d'illustration", role: "art", x: window.x, y: window.y, width: window.width, height: window.height });
+  expect(layers[1]).toMatchObject({ type: "group", isolate: true });
+  expect(String(layers[1]!.name)).toContain("Cadre");
+  expect(layers.slice(2).map((l) => l.role)).toEqual(["title", "type", "text", "stats"]);
+  await expect(page.getByTestId("layer-row-Titre")).toBeVisible();
+
+  // Importer une image : elle remplit la fenêtre, entre la zone et le cadre
+  await page.getByTestId("image-input").setInputFiles({ name: "dragon.png", mimeType: "image/png", buffer: makeTestPng() });
+  await expect(page.getByText("Image placée dans la fenêtre d'illustration")).toBeVisible();
+  ({ project } = await readProject(page));
+  layers = project.cards[0]!.faces[0]!.layers as AnyLayer[];
+  expect(layers[1]).toMatchObject({ type: "image", role: "art", x: window.x, y: window.y, width: window.width, height: window.height });
+  expect(layers[2]!.type).toBe("group");
+  // Une deuxième image n'est plus forcée dans la fenêtre
+  await page.getByTestId("image-input").setInputFiles({ name: "autre.png", mimeType: "image/png", buffer: makeTestPng() });
+  await expect.poll(async () => ((await readProject(page)).project.cards[0]!.faces[0]!.layers as AnyLayer[]).length).toBe(8);
+  ({ project } = await readProject(page));
+  layers = project.cards[0]!.faces[0]!.layers as AnyLayer[];
+  expect(layers.at(-1)).toMatchObject({ type: "image", name: "autre" });
 });
 
 test("8.1 : créer une carte complète avec l'IA (structure, textes, couleurs, illustration)", async ({ page }) => {

@@ -1,9 +1,9 @@
 "use client";
 import { useState } from "react";
-import { Plus, Trash2, Frame as FrameIcon, Save, Users } from "lucide-react";
+import { Plus, Trash2, Frame as FrameIcon, Save, Users, SquarePlus } from "lucide-react";
 import { proposeCurrentFrame } from "@/store/community-actions";
 import { getState, useCard, useEditor, useProject } from "@/store/editor";
-import { addVerso, removeVerso } from "@/store/library-actions";
+import { addVerso, createCardFromFrame, currentFramePayload, removeVerso } from "@/store/library-actions";
 import { STYLES } from "@/lib/templates/styles";
 import { cx, IconButton } from "../ui/primitives";
 
@@ -61,6 +61,21 @@ export function FaceBar() {
         <IconButton label="Supprimer le verso" onClick={removeVerso} data-testid="remove-verso"><Trash2 size={14} /></IconButton>
       )}
       <div className="flex-1" />
+      {isFrame ? (
+        <button
+          type="button"
+          data-testid="create-card-from-frame"
+          className="mr-1 flex h-7 items-center gap-1 rounded border border-[var(--accent)] px-3 text-xs font-medium hover:bg-[var(--panel-3)]"
+          title="Ouvre une nouvelle carte avec ce cadre : la fenêtre d'illustration est prête et les textes sont placés dans les zones"
+          onClick={() => {
+            const payload = currentFramePayload();
+            if (!payload) return getState().toast("Le cadre est vide.", "error");
+            void createCardFromFrame(payload, project.title);
+          }}
+        >
+          <SquarePlus size={13} /> Créer une carte avec ce cadre
+        </button>
+      ) : null}
       {isFrame ? (
         <button type="button" data-testid="save-frame" className="flex h-7 items-center gap-1 rounded bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-contrast)] hover:bg-[var(--accent-2)]" onClick={() => openDialog("saveFrame")}>
           <Save size={13} /> Enregistrer le cadre dans ma bibliothèque

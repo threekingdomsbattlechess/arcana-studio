@@ -19,6 +19,7 @@ import type { Operation } from "@/lib/operations/types";
 import { mmToDoc } from "@/lib/geometry/units";
 import { loadImage, readAsDataUrl, validateImageFile, guessType } from "@/lib/assets/import";
 import { saveAsset } from "@/lib/storage/db";
+import { coverCrop, findArtZone } from "@/lib/ai/build";
 import { measureTextHeight } from "@/components/canvas/measure";
 import { canvasRegistry } from "@/components/canvas/registry";
 
@@ -391,23 +392,34 @@ export async function importImageFiles(files: File[], at?: { x: number; y: numbe
       const scale = Math.min(1, (W * 0.8) / nw, (H * 0.8) / nh);
       const w = nw * scale;
       const h = nh * scale;
-      const layer = createImage({
-        assetId,
-        name: file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Image",
-        x: at ? at.x - w / 2 : (W - w) / 2,
-        y: at ? at.y - h / 2 : (H - h) / 2,
-        width: w,
-        height: h,
-      });
+      const name = file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Image";
+      // Carte créée depuis un cadre, fenêtre encore vide : la première image la remplit, sous le cadre.
+      const layers = selectLayers(getState());
+      const zone = !at && added.length === 0 && selectCard(getState())?.metadata.fromFrame === "1" && !layers.some((l) => l.type === "image" && l.role === "art") ? findArtZone(layers) : null;
+      let layer;
+      let index: number | undefined;
+      if (zone) {
+        layer = createImage({ assetId, name, x: zone.x, y: zone.y, width: zone.width, height: zone.height });
+        layer.crop = coverCrop(nw, nh, zone.width, zone.height);
+        layer.rotation = zone.rotation;
+        if (zone.type === "rect") layer.cornerRadius = zone.cornerRadius;
+        layer.role = "art";
+        index = layers.findIndex((l) => l.id === zone.id) + 1;
+      } else {
+        layer = createImage({ assetId, name, x: at ? at.x - w / 2 : (W - w) / 2, y: at ? at.y - h / 2 : (H - h) / 2, width: w, height: h });
+      }
       const ok = getState().dispatch(
         [
           { type: "add_asset", asset: { id: assetId, name: file.name.slice(0, 300), mime: type, width: nw, height: nh, bytes: file.size } },
-          { type: "add_layer", layer },
+          { type: "add_layer", layer, ...(index !== undefined ? { index } : {}) },
         ],
         `Import : ${layer.name}`,
         { select: [layer.id] },
       );
-      if (ok) added.push(layer.id);
+      if (ok) {
+        added.push(layer.id);
+        if (zone) getState().toast("Image placée dans la fenêtre d'illustration, sous le cadre (recadrée pour la remplir)", "success");
+      }
     } catch (e) {
       st.toast(`Import impossible : ${e instanceof Error ? e.message : String(e)}`, "error");
     }

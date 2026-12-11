@@ -16,6 +16,7 @@ import { coverCrop } from "@/lib/ai/build";
 import { saveAsset } from "@/lib/storage/db";
 import { faceThumbnail } from "@/components/canvas/offscreen";
 import { buildCardBack, buildTemplate } from "@/lib/templates/build";
+import { buildCardFromFrame } from "@/lib/templates/fromFrame";
 import * as lib from "@/lib/library/store";
 import type { FramePayload, LibraryItem, TemplatePayload } from "@/lib/library/types";
 
@@ -246,6 +247,22 @@ export async function openFramePayloadInEditor(f: FramePayload, title: string, m
   project.assets = { ...f.assets };
   for (const [id, d] of Object.entries(f.assetData)) await saveAsset(id, d);
   await startNewProject(project, f.assetData);
+}
+
+/** Nouvelle carte prête à remplir : fenêtre d'illustration sous le cadre et textes placés dans ses zones. */
+export async function createCardFromFrame(f: FramePayload, name: string) {
+  const title = name.trim() || "Cadre";
+  const card = buildCardFromFrame(f, title);
+  const project = createProject(`Carte — ${title}`.slice(0, 120), card);
+  project.assets = { ...f.assets };
+  for (const [id, d] of Object.entries(f.assetData)) await saveAsset(id, d);
+  await startNewProject(project, f.assetData);
+  getState().toast("Carte créée avec ce cadre : importez une image (Ctrl+I ou glisser-déposer) pour remplir la fenêtre d'illustration", "success");
+}
+
+export async function createCardFromLibraryFrame(item: LibraryItem) {
+  if (item.payload.kind !== "frame") return;
+  await createCardFromFrame(item.payload.data, item.name);
 }
 
 /** Miniature PNG d'un cadre (rendu réel par le moteur de l'éditeur). */
