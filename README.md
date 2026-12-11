@@ -58,6 +58,15 @@ En production, servez l'application en **HTTPS** (le cookie de session devient a
 - Réinitialisation du mot de passe par e-mail : renseignez `SMTP_URL` (serveur d'envoi de **votre** fournisseur), `MAIL_FROM` et `APP_URL` (adresse publique, utilisée dans le lien). Sans ces trois variables, l'application l'indique (« non configurée ») au lieu de proposer un bouton qui ne marcherait pas.
 - `ENABLE_HSTS=true` une fois le HTTPS en place.
 
+## Site privé (accès réservé au propriétaire)
+
+Avec `SITE_ACCESS=private` et `SITE_ADMIN_EMAIL=<votre adresse>` (base PostgreSQL requise) :
+- tout visiteur non connecté, ou connecté avec un autre compte, voit seulement une page de connexion (`/acces-prive`) ;
+- toutes les routes API sont refusées (code 403 `site_private`), y compris les routes IA : personne d'autre ne peut consommer vos crédits ;
+- les inscriptions sont fermées, sauf pour l'adresse `SITE_ADMIN_EMAIL` ; ce compte devient automatiquement administrateur à l'inscription ou à la prochaine connexion (un compte déjà nommé administrateur avec `npm run db:role` est aussi admis).
+
+Pour rouvrir le site : `SITE_ACCESS=public` (ou supprimez la variable), puis redémarrez l'application.
+
 ### Navigateurs
 
 Chrome, Edge, Firefox et Safari récents. La pipette de couleur utilise l'API `EyeDropper`, disponible
