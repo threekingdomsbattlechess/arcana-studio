@@ -2,12 +2,12 @@
 import { useRef } from "react";
 import { Cloud,
   FilePlus2, FolderOpen, Save, SaveAll, Upload, Download, Undo2, Redo2, LayoutTemplate, Library, Users, Sparkles, Settings, UserCircle,
-  Sun, Moon, Maximize2, Keyboard, History, FileJson,
+  Sun, Moon, Maximize2, Keyboard, History, FileJson, House,
 } from "lucide-react";
 import { getState, useEditor, useProject } from "@/store/editor";
 import { useSettings } from "@/store/settings";
 import { canRedo, canUndo } from "@/lib/history/history";
-import { saveNow, importProjectFile, downloadProjectFile } from "@/store/persistence";
+import { saveNow, importProjectFile, downloadProjectFile, backToMenu } from "@/store/persistence";
 import { importImageFiles } from "@/store/actions";
 import { cx, IconButton } from "./ui/primitives";
 import { NotificationsButton } from "./community/NotificationsButton";
@@ -36,6 +36,11 @@ export function TopBar() {
   return (
     <header className="flex h-11 shrink-0 items-center gap-1 border-b border-[var(--border)] bg-[var(--panel)] px-2" role="toolbar" aria-label="Barre principale">
       <span className="mr-2 bg-gradient-to-r from-[#a58dff] to-[#ff7ac6] bg-clip-text text-sm font-bold tracking-wide text-transparent">ARCANA STUDIO</span>
+      {project && (
+        <button type="button" onClick={() => void backToMenu()} data-testid="btn-home" title="Enregistre le projet puis revient à l'écran d'accueil" className="mr-1 flex h-7 items-center gap-1 rounded border border-[var(--border)] px-2 text-xs hover:bg-[var(--panel-3)]">
+          <House size={14} /> Retour au menu
+        </button>
+      )}
       <IconButton label="Nouveau projet" shortcut="Ctrl+Alt+N" onClick={() => openDialog("new")} data-testid="btn-new"><FilePlus2 size={16} /></IconButton>
       <IconButton label="Ouvrir" shortcut="Ctrl+O" onClick={() => openDialog("open")} data-testid="btn-open"><FolderOpen size={16} /></IconButton>
       <IconButton label="Enregistrer" shortcut="Ctrl+S" disabled={!project} onClick={() => void saveNow({ manual: true })} data-testid="btn-save"><Save size={16} /></IconButton>

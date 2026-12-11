@@ -31,6 +31,19 @@ export async function saveNow(opts: { manual: boolean }): Promise<boolean> {
   }
 }
 
+/** Retour à l'écran d'accueil : enregistre d'abord le projet ; en cas d'échec, on reste dans l'éditeur. */
+export async function backToMenu(): Promise<boolean> {
+  const st = getState();
+  if (!selectProject(st)) return true;
+  if (st.saveStatus !== "saved" && !(await saveNow({ manual: false }))) {
+    getState().toast("Retour au menu annulé : le projet n'a pas pu être enregistré.", "error");
+    return false;
+  }
+  getState().closeProject();
+  getState().toast("Projet enregistré. Retrouvez-le avec « Reprendre » ou « Ouvrir ».", "success");
+  return true;
+}
+
 export async function openStoredProject(id: string): Promise<boolean> {
   try {
     const project = await db.loadProject(id);

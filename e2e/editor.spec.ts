@@ -199,3 +199,18 @@ test("fichier de projet : export puis import", async ({ page }) => {
   const again = await readProject(page);
   expect(again.project.cards[0]!.faces[0]!.layers).toEqual(project.cards[0]!.faces[0]!.layers);
 });
+
+test("retour au menu : le projet est enregistré, puis repris intact", async ({ page }) => {
+  await newProject(page);
+  await page.getByTestId("tool-rect").click();
+  await drag(page, await toScreen(page, 60, 60), await toScreen(page, 300, 300));
+  await expect(page.getByTestId("save-status")).toHaveText(/non enregistrées|Enregistr/);
+  await page.getByTestId("btn-home").click();
+  await expect(page.getByTestId("start-blank")).toBeVisible();
+  await expect(page.getByTestId("btn-home")).toBeHidden();
+  await expect(page.getByText("Projet enregistré. Retrouvez-le")).toBeVisible();
+  await page.getByTestId("resume-last").click();
+  await expect(page.getByTestId("save-status")).toHaveText("Enregistré");
+  const layers = await layersOf(page);
+  expect(layers.map((l) => l.type)).toEqual(["rect"]);
+});
