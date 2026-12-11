@@ -40,7 +40,7 @@ export interface Comparison {
   after: string;
 }
 
-export type AiDialog = "create" | "frames" | "analyze" | "images" | "text" | "retouch" | "compare" | null;
+export type AiDialog = "create" | "frames" | "analyze" | "images" | "text" | "retouch" | "compare" | "usage" | null;
 
 interface AiState {
   status: AiStatus | null;

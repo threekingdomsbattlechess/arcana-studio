@@ -16,12 +16,14 @@ import type {
   AnalysisResult,
   CreatePlan,
   EditPlan,
+  FrameImageProposal,
+  FrameImageResponse,
   FramePlan,
   ImageGenerateRequest,
   ImageResponse,
   TextPlan,
 } from "@/lib/ai/protocol";
-import { createCard, createFace, createGroup, createImage, createProject } from "@/lib/document/factory";
+import { createCard, createFace, createGroup, createImage, createProject, createRect } from "@/lib/document/factory";
 import { newId } from "@/lib/document/ids";
 import { findLayer } from "@/lib/document/tree";
 import type { Card, CardFace, ImageLayer, Layer, Project } from "@/lib/document/types";
@@ -369,6 +371,57 @@ export async function openFrameCandidate(c: FrameCandidate, widthMm: number, hei
   card.faces[0]!.layers = structuredClone(c.layers);
   card.metadata = { generatedBy: "ia", description: c.description.slice(0, 500) };
   await startNewProject(createProject(c.name || "Cadre IA", card, "frame"));
+}
+
+/* Cadres en image : brief de Claude, dessin d'OpenAI */
+
+export interface ImageFrameCandidate extends FrameImageProposal {
+  dataUrl: string | null;
+}
+
+export async function requestImageFrames(instruction: string, count: number, widthMm: number, heightMm: number, cutArtWindow = true): Promise<{ reply: string; candidates: ImageFrameCandidate[]; briefModel: string; imageModel: string }> {
+  const res = await aiPost<FrameImageResponse>("frame/image", { instruction, count, widthMm, heightMm, cutArtWindow });
+  return {
+    reply: res.reply,
+    briefModel: res.briefModel,
+    imageModel: res.imageModel,
+    candidates: res.proposals.map((p) => ({ ...p, dataUrl: p.image ? `data:${p.image.mime};base64,${p.image.data}` : null })),
+  };
+}
+
+/**
+ * Ouvre un cadre image dans l'éditeur de cadres : l'image couvre toute la carte
+ * (calque verrouillé) et une zone « illustration » éditable est placée dessous,
+ * à l'emplacement de la fenêtre découpée.
+ */
+export async function openImageFrameCandidate(c: ImageFrameCandidate, widthMm: number, heightMm: number) {
+  if (!c.image) return;
+  const card = frameCard(widthMm, heightMm, 3);
+  card.name = c.name;
+  const W = mmToDoc(widthMm);
+  const H = mmToDoc(heightMm);
+  const a = await storeImageAsset(c.image.data, c.image.mime, `${c.name || "cadre"}.png`);
+  const art = createRect({ name: "Zone d'illustration", x: c.artWindow.x * W, y: c.artWindow.y * H, width: c.artWindow.width * W, height: c.artWindow.height * H });
+  art.fill = { kind: "none" }; // fenêtre transparente : l'illustration de la carte apparaîtra dessous
+  art.stroke = { ...art.stroke, enabled: false, width: 0 };
+  art.role = "art";
+  const frame = createImage({ assetId: a.assetId, name: `Cadre (image IA) — ${c.name}`.slice(0, 120), x: 0, y: 0, width: W, height: H });
+  frame.role = "outer";
+  frame.locked = true;
+  card.faces[0]!.layers = [art, frame];
+  card.metadata = { generatedBy: "ia", description: c.description.slice(0, 500), prompt: c.imagePrompt.slice(0, 2000) };
+  const project = createProject(c.name || "Cadre IA", card, "frame");
+  project.assets[a.assetId] = a.meta;
+  await startNewProject(project, { [a.assetId]: a.dataUrl });
+}
+
+async function storeImageAsset(data: string, mime: string, name: string) {
+  const dataUrl = `data:${mime};base64,${data}`;
+  const img = await loadImg(dataUrl);
+  const assetId = newId("a");
+  await saveAsset(assetId, dataUrl);
+  const meta = { id: assetId, name: name.slice(0, 300), mime, width: img.naturalWidth, height: img.naturalHeight, bytes: Math.round((data.length * 3) / 4) };
+  return { assetId, meta, dataUrl };
 }
 
 /* ------------------------------------------------------------------ */

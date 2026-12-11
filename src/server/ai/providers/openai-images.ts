@@ -5,12 +5,14 @@
  */
 import "server-only";
 import type { ImageConfig } from "../config";
+import { recordUsage } from "../usage";
 import { AiProviderError, type ImageEditOptions, type ImageGenOptions, type ImageProvider } from "./types";
 
 interface ImagesBody {
   error?: { message?: string };
   data?: { b64_json?: string }[];
   output_format?: string;
+  usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { text_tokens?: number; image_tokens?: number } };
 }
 
 function toBlob(data: string, mime: string): Blob {
@@ -24,7 +26,7 @@ export class OpenAIImageProvider implements ImageProvider {
     this.model = cfg.model;
   }
 
-  private async call(path: string, init: RequestInit): Promise<{ data: string; mime: string }[]> {
+  private async call(task: string, path: string, init: RequestInit): Promise<{ data: string; mime: string }[]> {
     let res: Response;
     try {
       res = await fetch(`${this.cfg.baseUrl}${path}`, {
@@ -39,6 +41,19 @@ export class OpenAIImageProvider implements ImageProvider {
     if (!res.ok) {
       const msg = body?.error?.message ?? "réponse invalide";
       throw new AiProviderError(`Erreur du générateur d'images (${res.status}) : ${msg}`, res.status === 400 && /safety|moderation/i.test(msg) ? "refused" : "provider_error", res.status === 429 ? 429 : 502);
+    }
+    const images0 = body?.data?.length ?? 0;
+    if (body?.usage) {
+      const d = body.usage.input_tokens_details;
+      await recordUsage({
+        provider: "openai",
+        model: this.model,
+        task,
+        inputTokens: d ? (d.text_tokens ?? 0) : (body.usage.input_tokens ?? 0),
+        imageInputTokens: d?.image_tokens ?? 0,
+        outputTokens: body.usage.output_tokens ?? 0,
+        images: images0,
+      });
     }
     const fmt = body?.output_format ?? "png";
     const images = (body?.data ?? []).map((d) => d.b64_json).filter((d): d is string => typeof d === "string" && d.length > 0);
@@ -58,9 +73,9 @@ export class OpenAIImageProvider implements ImageProvider {
       form.append("output_format", "png");
       if (opts.transparent) form.append("background", "transparent");
       form.append("image[]", toBlob(opts.reference.data, opts.reference.mime), `reference.${opts.reference.mime.split("/")[1]}`);
-      return this.call("/images/edits", { method: "POST", body: form });
+      return this.call("image.generate", "/images/edits", { method: "POST", body: form });
     }
-    return this.call("/images/generations", {
+    return this.call("image.generate", "/images/generations", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -86,6 +101,6 @@ export class OpenAIImageProvider implements ImageProvider {
     if (opts.transparent) form.append("background", "transparent");
     form.append("image[]", toBlob(opts.image.data, opts.image.mime), "image.png");
     if (opts.mask) form.append("mask", toBlob(opts.mask.data, opts.mask.mime), "mask.png");
-    return this.call("/images/edits", { method: "POST", body: form });
+    return this.call("image.edit", "/images/edits", { method: "POST", body: form });
   }
 }

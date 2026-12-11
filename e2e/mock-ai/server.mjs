@@ -151,6 +151,19 @@ const textPlan = () => ({
   collectionThemes: ["Esprits des brumes", "Forêts anciennes"],
 });
 
+function frameBrief(body) {
+  const n = Number(/exactement (\d+) proposition/.exec(body.system ?? "")?.[1] ?? 1);
+  return {
+    reply: "Deux cadres contrastés : bronze gravé et vitrail.",
+    proposals: Array.from({ length: n }, (_, i) => ({
+      name: `Cadre image ${i + 1}`,
+      description: i === 0 ? "Bronze gravé, ornements celtiques" : "Vitrail aux tons froids",
+      imagePrompt: `Ornate trading card frame number ${i + 1}, flat front view, empty art window, no text, no letters, no logo.`,
+      artWindow: { x: 0.1, y: 0.12, width: 0.8, height: 0.45 },
+    })),
+  };
+}
+
 function decodePng(b64) {
   return PNG.sync.read(Buffer.from(b64, "base64"));
 }
@@ -185,6 +198,8 @@ export function startMockAi(port = 0) {
         let task;
         if (keys.includes("operations")) [task, out] = ["edit", editPlan(body)];
         else if (keys.includes("typeId")) [task, out] = ["create", createPlan()];
+        else if (keys.includes("proposals") && body.output_config.format.schema.properties.proposals.items?.properties?.imagePrompt) [task, out] = ["frame_brief", frameBrief(body)];
+        else if (keys.includes("refinedPrompt")) [task, out] = ["image_prompt", { refinedPrompt: `A majestic dragon, refined by the mock director. ${allText(body).slice(0, 200)} No text, no letters, no logo, no frame, no border.` }];
         else if (keys.includes("proposals")) [task, out] = ["frame", framePlan(body)];
         else if (keys.includes("elements")) [task, out] = ["analyze", analysisPlan(body)];
         else if (keys.includes("balanceNotes")) [task, out] = ["text", textPlan()];
@@ -198,7 +213,7 @@ export function startMockAi(port = 0) {
           content: [{ type: "text", text: JSON.stringify(out) }],
           stop_reason: "end_turn",
           stop_sequence: null,
-          usage: { input_tokens: 10, output_tokens: 10 },
+          usage: { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
         });
       }
       if (req.headers.authorization !== `Bearer ${MOCK_KEY}`) return send(401, { error: { message: "Incorrect API key provided" } });
@@ -216,7 +231,9 @@ export function startMockAi(port = 0) {
           }),
         }));
         log.push({ api: "images.generate", model: body.model, size: body.size, n: body.n, background: body.background, prompt: body.prompt });
-        return send(200, { created: 1, data, output_format: "png" });
+        // Jetons au format de l'API Images (texte du prompt + ~1056 jetons par image 1024²).
+        const usage = { input_tokens: 50, output_tokens: 1056 * data.length, input_tokens_details: { text_tokens: 50, image_tokens: 0 } };
+        return send(200, { created: 1, data, output_format: "png", usage });
       }
       if (url.pathname === "/v1/images/edits") {
         const form = await new Request("http://x", { method: "POST", headers: { "content-type": req.headers["content-type"] }, body: raw }).formData();
@@ -244,7 +261,8 @@ export function startMockAi(port = 0) {
           out.data[i + 3] = a;
         }
         log.push({ api: "images.edit", model: form.get("model"), hasMask: !!m, background: form.get("background"), prompt: form.get("prompt"), width: src.width, height: src.height });
-        return send(200, { created: 1, data: [{ b64_json: PNG.sync.write(out).toString("base64") }], output_format: "png" });
+        const usage = { input_tokens: 340, output_tokens: 1056, input_tokens_details: { text_tokens: 40, image_tokens: 300 } };
+        return send(200, { created: 1, data: [{ b64_json: PNG.sync.write(out).toString("base64") }], output_format: "png", usage });
       }
       send(404, { error: { message: `route inconnue ${url.pathname}` } });
     } catch (e) {

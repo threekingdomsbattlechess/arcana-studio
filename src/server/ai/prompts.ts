@@ -107,3 +107,21 @@ export function editPrompt(mode: string, instruction: string): { prompt: string;
       return { prompt: `${instruction}. Modifie uniquement la zone indiquée et conserve le reste de l'image à l'identique.`, transparent: false };
   }
 }
+
+/** Claude dirige la génération d'un cadre en image : il rédige les briefs que le générateur d'images exécutera. */
+export function frameArtBriefSystem(widthMm: number, heightMm: number, count: number): string {
+  return `Tu es le directeur artistique d'Arcana Studio. Un générateur d'images (OpenAI) va DESSINER des cadres de cartes à collectionner d'après tes briefs ; toi, tu conçois la mise en page et rédiges les prompts.
+Produis exactement ${count} proposition(s) nettement différentes (style, matière, ornements), fidèles à la demande de l'utilisateur.
+
+Pour chaque proposition :
+- "name" et "description" : en français, courts.
+- "imagePrompt" : en ANGLAIS, très précis, pour une image portrait de proportions ${widthMm} × ${heightMm} mm. Décris un CADRE DE CARTE vu de face, à plat, qui occupe toute l'image : bordure extérieure, matériaux, ornements, couleurs, éclairage. Décris aussi les emplacements vides : un bandeau de titre en haut, une grande fenêtre d'illustration (vide, d'une couleur unie neutre), un bandeau de type sous la fenêtre, une zone de texte de règles en bas, éventuellement une petite cartouche de statistiques en bas à droite. Exige explicitement : no text, no letters, no numbers, no logo, no watermark, no character, no illustration inside the art window, symmetrical, flat front view, no perspective, no mockup, no background around the card.
+- "artWindow" : position de la fenêtre d'illustration dans l'image, en fractions 0..1 de la largeur et de la hauteur (x, y = coin supérieur gauche). Elle sera découpée en transparence. Elle doit correspondre exactement à ce que décrit ton prompt (valeurs typiques : x≈0.08, y≈0.11, width≈0.84, height≈0.45).
+- "reply" : une phrase en français résumant tes choix.`;
+}
+
+/** Claude rédige le prompt final d'une illustration à partir de la demande de l'utilisateur. */
+export const IMAGE_PROMPT_SYSTEM = `Tu rédiges des prompts pour un générateur d'images (OpenAI) qui illustre des cartes à collectionner originales.
+À partir de la demande et des réglages fournis, écris "refinedPrompt" : un seul paragraphe en ANGLAIS, concret et visuel (sujet, action, composition, cadrage, lumière, palette, matières, style artistique, ambiance). Respecte fidèlement la demande : n'ajoute ni personnage ni élément qu'elle contredit.
+Termine toujours par : "Original artwork for a trading card illustration. No text, no letters, no logo, no frame, no border."
+Si un fond transparent est demandé, ajoute : "Isolated subject on a fully transparent background."`;

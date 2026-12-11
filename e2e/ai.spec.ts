@@ -115,6 +115,9 @@ test("15-16 : générer une illustration, l'importer, retoucher une zone, garder
   const gen = (await mockLog()).find((l) => l.api === "images.generate")!;
   expect(gen).toMatchObject({ n: 2, size: "1024x1536" });
   expect(String(gen.prompt)).toContain("Manga");
+  // Orchestration : Claude a rédigé le prompt, OpenAI a dessiné
+  expect(String(gen.prompt)).toContain("refined by the mock director");
+  expect((await mockLog()).find((l) => l.api === "messages" && l.task === "image_prompt")).toMatchObject({ effort: "low" });
 
   // Retouche d'une zone sélectionnée (l'image vient d'être sélectionnée)
   await page.getByTestId("ai-open-retouch").click();
@@ -169,6 +172,7 @@ test("18-19 : créer un cadre avec l'IA, parties structurelles éditables et ouv
   await page.goto("/");
   await page.getByTestId("start-ai-frames").click();
   await page.getByTestId("ai-frames-prompt").fill("Cadre manga pastel, contour noir, ornements japonais, centre transparent");
+  await page.getByTestId("ai-frames-mode").selectOption("vector");
   await page.getByTestId("ai-frames-count").selectOption("3");
   await page.getByTestId("ai-frames-run").click();
   await expect(page.getByTestId("ai-frame-candidate")).toHaveCount(3, { timeout: 20_000 });
@@ -195,6 +199,38 @@ test("18-19 : créer un cadre avec l'IA, parties structurelles éditables et ouv
   expect(png.data[center + 3]).toBe(0);
   const border = (png.width * 10 + Math.round(png.width / 2)) * 4;
   expect(png.data[border + 3]).toBe(255);
+});
+
+test("cadre en image : Claude rédige les briefs, OpenAI dessine, fenêtre découpée", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("start-ai-frames").click();
+  await page.getByTestId("ai-frames-prompt").fill("Cadre en bronze gravé, ornements celtiques");
+  await expect(page.getByTestId("ai-frames-mode")).toHaveValue("image"); // OpenAI disponible : cadre image par défaut
+  await page.getByTestId("ai-frames-count").selectOption("2");
+  await page.getByTestId("ai-frames-run").click();
+  await expect(page.getByTestId("ai-frame-candidate")).toHaveCount(2, { timeout: 20_000 });
+  await expect(page.getByTestId("ai-frames-credits")).toContainText("Brief : claude-opus-5-5");
+  const log = await mockLog();
+  expect(log.find((l) => l.api === "messages" && l.task === "frame_brief")).toBeTruthy();
+  const draws = log.filter((l) => l.api === "images.generate");
+  expect(draws).toHaveLength(2);
+  expect(draws[0]).toMatchObject({ n: 1, size: "1024x1536", background: "transparent" });
+  expect(String(draws[0]!.prompt)).toContain("Ornate trading card frame");
+  await page.getByTestId("ai-frame-use").first().click();
+  await expect(page.getByTestId("frame-mode")).toBeVisible();
+  const { project } = await readProject(page);
+  expect((project as unknown as { kind: string }).kind).toBe("frame");
+  const layers = project.cards[0]!.faces[0]!.layers as AnyLayer[];
+  expect(layers.map((l) => [l.type, l.role])).toEqual([["rect", "art"], ["image", "outer"]]);
+  expect(layers[1]).toMatchObject({ locked: true, x: 0, y: 0 });
+  // La fenêtre d'illustration est réellement transparente à l'export, le cadre opaque autour
+  await page.getByTestId("btn-export").click();
+  await page.getByTestId("export-transparent").setChecked(true);
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId("do-export").click()]);
+  const png = PNG.sync.read(fs.readFileSync((await dl.path())!));
+  const at = (fx: number, fy: number) => png.data[(png.width * Math.round(png.height * fy) + Math.round(png.width * fx)) * 4 + 3];
+  expect(at(0.5, 0.3)).toBe(0);
+  expect(at(0.5, 0.65)).toBe(255);
 });
 
 test("8.1 : créer une carte complète avec l'IA (structure, textes, couleurs, illustration)", async ({ page }) => {

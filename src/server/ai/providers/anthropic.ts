@@ -5,6 +5,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import type { ChatConfig } from "../config";
+import { recordUsage } from "../usage";
 import { AiProviderError, type StructuredProvider, type StructuredRequest } from "./types";
 
 type ImageMime = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
@@ -52,6 +53,16 @@ export class AnthropicProvider implements StructuredProvider {
       if (e instanceof Anthropic.APIError) throw new AiProviderError(`Erreur du fournisseur (${e.status ?? "réseau"}) : ${e.message}`, "provider_error", 502);
       throw new AiProviderError(`Fournisseur injoignable : ${e instanceof Error ? e.message : String(e)}`, "provider_error", 502);
     }
+    // Jetons réellement facturés (y compris si la réponse est ensuite rejetée).
+    await recordUsage({
+      provider: "anthropic",
+      model: response.model || this.model,
+      task: req.task,
+      inputTokens: response.usage?.input_tokens ?? 0,
+      outputTokens: response.usage?.output_tokens ?? 0,
+      cacheReadTokens: response.usage?.cache_read_input_tokens ?? 0,
+      cacheWriteTokens: response.usage?.cache_creation_input_tokens ?? 0,
+    });
     if (response.stop_reason === "refusal") {
       throw new AiProviderError("Le modèle a refusé cette demande.", "refused", 422);
     }

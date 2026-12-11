@@ -35,6 +35,10 @@ export function AiImagesDialog({ onClose }: { onClose: () => void }) {
   const [size, setSize] = useState<ImageSize>("1024x1536");
   const [count, setCount] = useState<"1" | "2" | "3" | "4">("2");
   const [transparent, setTransparent] = useState(false);
+  const chatOk = status?.chat.available ?? false;
+  const [refineChoice, setRefine] = useState<boolean | null>(null);
+  const refine = refineChoice ?? chatOk;
+  const [promptBy, setPromptBy] = useState<string | null>(null);
   const [reference, setReference] = useState<File | null>(null);
   const [results, setResults] = useState<GeneratedImage[]>([]);
   const [usedPrompt, setUsedPrompt] = useState("");
@@ -50,9 +54,10 @@ export function AiImagesDialog({ onClose }: { onClose: () => void }) {
     try {
       const ref = reference ? await fileToB64(reference) : null;
       const full = subject ? `${subject} : ${prompt}` : prompt;
-      const res = await generateImages({ prompt: full, style, framing, colors, size, count: Number(count), transparent, reference: ref });
+      const res = await generateImages({ prompt: full, style, framing, colors, size, count: Number(count), transparent, reference: ref, refine: refine && (status?.chat.available ?? false) });
       setResults(res.images);
       setUsedPrompt(res.prompt);
+      setPromptBy(res.promptModel ?? null);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -81,6 +86,7 @@ export function AiImagesDialog({ onClose }: { onClose: () => void }) {
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <Toggle label="Fond transparent (si le modèle le permet)" checked={transparent} onChange={setTransparent} testId="ai-images-transparent" />
+          {status?.chat.available && <Toggle label="Prompt rédigé par Claude" checked={refine} onChange={setRefine} testId="ai-images-refine" />}
           <label className="flex items-center gap-2 text-xs">Image de référence <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => setReference(e.target.files?.[0] ?? null)} className="text-xs" /></label>
         </div>
         <p className="text-[11px] text-[var(--muted)]">Les images générées sont matricielles : elles s'ajoutent comme calques image indépendants, sans toucher aux textes ni aux formes.</p>
@@ -103,7 +109,7 @@ export function AiImagesDialog({ onClose }: { onClose: () => void }) {
                 </li>
               ))}
             </ul>
-            <p className="text-[11px] text-[var(--muted)]">Prompt envoyé : {usedPrompt}</p>
+            <p className="text-[11px] text-[var(--muted)]" data-testid="ai-images-used-prompt">Prompt envoyé{promptBy ? ` (rédigé par ${promptBy})` : ""} : {usedPrompt}</p>
           </>
         )}
       </div>

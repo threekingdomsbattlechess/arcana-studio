@@ -8,12 +8,15 @@ import {
   errorText,
   openCreatedCard,
   openFrameCandidate,
+  openImageFrameCandidate,
   refreshAiStatus,
   requestAnalysis,
   requestCreatePlan,
   requestFrames,
+  requestImageFrames,
   requestTexts,
   type FrameCandidate,
+  type ImageFrameCandidate,
 } from "@/store/ai-actions";
 import { useEditor } from "@/store/editor";
 import { buildCardFromPlan } from "@/lib/ai/build";
@@ -25,6 +28,7 @@ import { Dialog } from "../ui/Dialog";
 import { Button, Row, SelectField, Toggle } from "../ui/primitives";
 import { AiImagesDialog } from "./AiImagesDialog";
 import { AiRetouchDialog } from "./AiRetouchDialog";
+import { AiUsageDialog } from "./AiUsageDialog";
 import { Busy, ErrorBox, Unavailable, textareaCls } from "./parts";
 
 /* ------------------------------------------------------------------ */
@@ -100,32 +104,91 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
 
 function FramesDialog({ onClose }: { onClose: () => void }) {
   const status = useAi((s) => s.status);
+  const imageOk = status?.imageGeneration.available ?? false;
+  const chatOk = status?.chat.available ?? false;
+  const [mode, setModeState] = useState<"image" | "vector">(imageOk ? "image" : "vector");
+  const [modeTouched, setModeTouched] = useState(false);
+  const setMode = (m: "image" | "vector") => {
+    setModeTouched(true);
+    setModeState(m);
+  };
+  // L'état de l'IA peut arriver après l'ouverture : cadre image par défaut dès qu'OpenAI est disponible.
+  useEffect(() => {
+    if (!modeTouched) setModeState(imageOk ? "image" : "vector");
+  }, [imageOk, modeTouched]);
   const [prompt, setPrompt] = useState("");
-  const [count, setCount] = useState<"1" | "2" | "3">("3");
+  const [count, setCount] = useState<"1" | "2" | "3">(imageOk ? "2" : "3");
+  const [cut, setCut] = useState(true);
   const [candidates, setCandidates] = useState<FrameCandidate[]>([]);
+  const [imageCandidates, setImageCandidates] = useState<ImageFrameCandidate[]>([]);
+  const [credits, setCredits] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async () => {
     setError(null);
     setCandidates([]);
+    setImageCandidates([]);
+    setCredits("");
     setBusy(true);
     try {
-      setCandidates(await requestFrames(prompt, Number(count), 63, 88));
+      if (mode === "image") {
+        const r = await requestImageFrames(prompt, Number(count), 63, 88, cut);
+        setImageCandidates(r.candidates);
+        setCredits(`${r.reply} — Brief : ${r.briefModel} · Dessin : ${r.imageModel}`);
+      } else {
+        setCandidates(await requestFrames(prompt, Number(count), 63, 88));
+      }
     } catch (e) {
       setError(errorText(e));
     } finally {
       setBusy(false);
     }
   };
+  const canRun = chatOk && (mode === "vector" || imageOk);
   return (
-    <Dialog title="Générer un cadre avec l'IA" onClose={onClose} width={760} footer={<><Button onClick={onClose}>Fermer</Button><Button variant="primary" disabled={busy || !prompt.trim() || !status?.chat.available} onClick={() => void run()} data-testid="ai-frames-run">Générer</Button></>}>
+    <Dialog title="Générer un cadre avec l'IA" onClose={onClose} width={760} footer={<><Button onClick={onClose}>Fermer</Button><Button variant="primary" disabled={busy || !prompt.trim() || !canRun} onClick={() => void run()} data-testid="ai-frames-run">Générer</Button></>}>
       <div className="space-y-3">
-        {!status?.chat.available && <Unavailable reason={status?.chat.reason} />}
+        {!chatOk && <Unavailable reason={status?.chat.reason} />}
+        {chatOk && mode === "image" && !imageOk && <Unavailable reason={status?.imageGeneration.reason} />}
         <textarea aria-label="Description du cadre" data-testid="ai-frames-prompt" rows={3} className={textareaCls} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ex. : Crée un cadre manga pastel, sans personnage, avec un contour noir et des ornements japonais. Laisse la zone centrale transparente." />
-        <Row label="Propositions"><SelectField label="Nombre de propositions" testId="ai-frames-count" value={count} options={[{ value: "1", label: "1" }, { value: "2", label: "2" }, { value: "3", label: "3" }]} onChange={setCount} /></Row>
-        <p className="text-[11px] text-[var(--muted)]">Les cadres sont construits en calques vectoriels (formes, tracés, groupes) : chaque partie reste modifiable dans l'éditeur de cadres. Les zones transparentes sont de vraies découpes.</p>
-        <Busy on={busy} label="Conception des cadres…" />
+        <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+          <Row label="Type de cadre">
+            <SelectField
+              label="Type de cadre"
+              testId="ai-frames-mode"
+              value={mode}
+              options={[
+                { value: "image", label: "Image détaillée (Claude + OpenAI)" },
+                { value: "vector", label: "Vectoriel éditable (Claude)" },
+              ]}
+              onChange={setMode}
+            />
+          </Row>
+          <Row label="Propositions"><SelectField label="Nombre de propositions" testId="ai-frames-count" value={count} options={[{ value: "1", label: "1" }, { value: "2", label: "2" }, { value: "3", label: "3" }]} onChange={setCount} /></Row>
+        </div>
+        {mode === "image" ? (
+          <>
+            <Toggle label="Découper la fenêtre d'illustration en transparence" checked={cut} onChange={setCut} testId="ai-frames-cut" />
+            <p className="text-[11px] text-[var(--muted)]">Claude conçoit la mise en page et rédige un brief par proposition ; OpenAI dessine chaque cadre (matières, ornements, lumière). Rendu bien plus riche, mais c'est une image : on la recadre ou la retouche, on ne modifie pas ses formes une à une. Coût : environ 0,03 à 0,05 $ par proposition.</p>
+          </>
+        ) : (
+          <p className="text-[11px] text-[var(--muted)]">Claude construit le cadre en calques vectoriels (formes, tracés, groupes) : chaque partie reste modifiable dans l'éditeur de cadres et s'imprime nette à toute taille. Rendu plus géométrique qu'un cadre image.</p>
+        )}
+        <Busy on={busy} label={mode === "image" ? "Claude rédige les briefs, OpenAI dessine les cadres…" : "Conception des cadres…"} />
         <ErrorBox error={error} />
+        {credits && <p className="text-[11px] text-[var(--muted)]" data-testid="ai-frames-credits">{credits}</p>}
+        {imageCandidates.length > 0 && (
+          <ul className="grid grid-cols-3 gap-3" data-testid="ai-frames-results">
+            {imageCandidates.map((c, i) => (
+              <li key={i} className="space-y-1.5 rounded-md border border-[var(--border)] p-2 text-xs" data-testid="ai-frame-candidate">
+                {c.dataUrl ? <img src={c.dataUrl} alt={c.name} className="checker w-full rounded" /> : <div className="flex aspect-[2/3] items-center justify-center rounded bg-[var(--panel-2)] p-2 text-center text-[11px] text-red-300">Dessin échoué</div>}
+                <p className="font-semibold">{c.name}</p>
+                <p className="text-[var(--muted)]">{c.error ?? c.description}</p>
+                <Button size="sm" variant="primary" disabled={!c.image} onClick={() => void openImageFrameCandidate(c, 63, 88).then(onClose)} data-testid="ai-frame-use">Ouvrir dans l'éditeur de cadres</Button>
+              </li>
+            ))}
+          </ul>
+        )}
         {candidates.length > 0 && (
           <ul className="grid grid-cols-3 gap-3" data-testid="ai-frames-results">
             {candidates.map((c, i) => (
@@ -321,6 +384,7 @@ export function AiDialogs() {
     case "images": content = <AiImagesDialog onClose={close} />; break;
     case "retouch": content = <AiRetouchDialog onClose={close} />; break;
     case "compare": content = <CompareDialog onClose={close} />; break;
+    case "usage": content = <AiUsageDialog onClose={close} />; break;
   }
   return content;
 }

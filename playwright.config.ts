@@ -42,9 +42,9 @@ export default defineConfig({
     channel: process.env.E2E_CHANNEL === "bundled" ? undefined : (process.env.E2E_CHANNEL ?? "chrome"),
   },
   projects: [
-    { name: "editeur", testIgnore: /(ai|community|cloud)\.spec\.ts/, use: { baseURL: `http://localhost:${PORT}` } },
+    { name: "editeur", testIgnore: /(ai|community|cloud|usage)\.spec\.ts/, use: { baseURL: `http://localhost:${PORT}` } },
     { name: "ia", testMatch: /ai\.spec\.ts/, use: { baseURL: `http://localhost:${AI_PORT}` } },
-    { name: "communaute", testMatch: /(community|cloud)\.spec\.ts/, use: { baseURL: `http://localhost:${COMMUNITY_PORT}` } },
+    { name: "communaute", testMatch: /(community|cloud|usage)\.spec\.ts/, use: { baseURL: `http://localhost:${COMMUNITY_PORT}` } },
   ],
   // Les serveurs démarrent dans l'ordre : le build est fait une fois par le premier.
   webServer: [

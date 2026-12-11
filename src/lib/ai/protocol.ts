@@ -193,6 +193,62 @@ export const frameRequestSchema = z.object({
   heightMm: z.number().min(20).max(400),
 });
 
+/* Cadres en image : Claude rédige le brief, OpenAI dessine. */
+
+/** Rectangle relatif (0..1) à la carte */
+export const relBoxSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
+export type RelBox = z.infer<typeof relBoxSchema>;
+
+export const frameArtBriefSchema = z.object({
+  reply: z.string().max(4000),
+  proposals: z
+    .array(
+      z.object({
+        name: z.string().max(120),
+        description: z.string().max(600),
+        /** Prompt détaillé (anglais) envoyé au générateur d'images */
+        imagePrompt: z.string().min(1).max(3000),
+        /** Fenêtre d'illustration, découpée en transparence après génération */
+        artWindow: relBoxSchema,
+      }),
+    )
+    .min(1)
+    .max(3),
+});
+export type FrameArtBrief = z.infer<typeof frameArtBriefSchema>;
+
+const num = { type: "number" };
+const relBox = obj({ x: num, y: num, width: num, height: num });
+export const FRAME_ART_BRIEF_JSON_SCHEMA = obj({
+  reply: str,
+  proposals: { type: "array", items: obj({ name: str, description: str, imagePrompt: str, artWindow: relBox }) },
+});
+
+export const frameImageRequestSchema = frameRequestSchema.extend({
+  /** Découper la fenêtre d'illustration en transparence (défaut : oui) */
+  cutArtWindow: z.boolean().default(true),
+});
+
+export interface FrameImageProposal {
+  name: string;
+  description: string;
+  imagePrompt: string;
+  artWindow: RelBox;
+  image: GeneratedImage | null;
+  error: string | null;
+}
+export interface FrameImageResponse {
+  reply: string;
+  proposals: FrameImageProposal[];
+  /** Qui a fait quoi : brief (Claude) et dessin (OpenAI) */
+  briefModel: string;
+  imageModel: string;
+}
+
+/* Prompt d'illustration rédigé par le modèle conversationnel */
+export const imagePromptPlanSchema = z.object({ refinedPrompt: z.string().min(1).max(3000) });
+export const IMAGE_PROMPT_JSON_SCHEMA = obj({ refinedPrompt: str });
+
 /* ------------------------------------------------------------------ */
 /* Analyse d'une carte de référence                                    */
 /* ------------------------------------------------------------------ */
@@ -310,6 +366,8 @@ export const imageGenerateRequestSchema = z.object({
   count: z.number().int().min(1).max(4).default(1),
   transparent: z.boolean().default(false),
   reference: z.object({ image: base64Image, mime: z.enum(IMAGE_MIMES) }).nullable().default(null),
+  /** Faire rédiger le prompt final par le modèle conversationnel (Claude) avant le dessin */
+  refine: z.boolean().default(false),
 });
 export type ImageGenerateRequest = z.infer<typeof imageGenerateRequestSchema>;
 
@@ -335,6 +393,8 @@ export interface ImageResponse {
   provider: string;
   model: string;
   prompt: string;
+  /** Modèle qui a rédigé le prompt (si refine) */
+  promptModel?: string | null;
 }
 
 /** Réponse d'erreur uniforme des routes IA. */

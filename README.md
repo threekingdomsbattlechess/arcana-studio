@@ -58,6 +58,22 @@ En production, servez l'application en **HTTPS** (le cookie de session devient a
 - Réinitialisation du mot de passe par e-mail : renseignez `SMTP_URL` (serveur d'envoi de **votre** fournisseur), `MAIL_FROM` et `APP_URL` (adresse publique, utilisée dans le lien). Sans ces trois variables, l'application l'indique (« non configurée ») au lieu de proposer un bouton qui ne marcherait pas.
 - `ENABLE_HSTS=true` une fois le HTTPS en place.
 
+## Répartition Claude / OpenAI et suivi des coûts
+
+Quand les deux clés sont présentes, chaque tâche va au fournisseur le plus adapté :
+
+| Tâche | Qui |
+|---|---|
+| Assistant (modifications de calques), création de carte (structure, textes, couleurs), analyse d'image, textes, cadres vectoriels | Claude |
+| Illustrations, textures, ornements, retouches, suppression de fond | OpenAI (gpt-image) |
+| Illustration avec « Prompt rédigé par Claude » (activé par défaut) | Claude rédige le prompt, OpenAI dessine |
+| Cadre « Image détaillée » (par défaut si OpenAI est configuré) | Claude conçoit la mise en page et un brief par proposition, OpenAI dessine ; la fenêtre d'illustration est découpée en transparence |
+| Création de carte avec illustration | Claude conçoit la carte et le prompt, OpenAI dessine l'illustration |
+
+Cadre image ou vectoriel : l'image est bien plus riche (matières, lumière, gravures) mais ne se modifie pas forme par forme et dépend de la résolution (1024 × 1536) ; le vectoriel reste entièrement éditable et net à toute taille, avec un rendu plus géométrique.
+
+**Suivi des coûts** (avec DATABASE_URL) : chaque appel enregistre les jetons facturés que renvoie l'API (table `ai_usage`, migration 004, créée automatiquement au premier appel si besoin) et son coût estimé aux tarifs publics (`src/server/ai/pricing.ts` ; modèle inconnu = « tarif inconnu », non compté). L'administrateur voit dans le panneau IA le solde estimé et, en cliquant dessus, la fenêtre « Consommation IA » : il y saisit le crédit affiché dans la console du fournisseur ; le solde = crédit − coûts enregistrés depuis. Ni Anthropic ni OpenAI ne fournissent d'API publique de solde : le chiffre exact reste celui de leur console.
+
 ## Site privé (accès réservé au propriétaire)
 
 Avec `SITE_ACCESS=private` et `SITE_ADMIN_EMAIL=<votre adresse>` (base PostgreSQL requise) :

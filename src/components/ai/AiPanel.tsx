@@ -8,6 +8,7 @@ import { useSettings } from "@/store/settings";
 import { findLayer } from "@/lib/document/tree";
 import type { AiCapability, AiImageTask } from "@/lib/ai/protocol";
 import { Button, IconButton, cx } from "../ui/primitives";
+import { AiUsageLine } from "./AiUsageDialog";
 
 const PROVIDER_LABEL: Record<string, string> = { anthropic: "Claude (Anthropic)", openai: "OpenAI" };
 
@@ -157,6 +158,7 @@ export function AiPanel() {
       </header>
       <div className="space-y-2 border-b border-[var(--border)] p-3">
         <AiStatusBlock />
+        <AiUsageLine />
         <div className="grid grid-cols-2 gap-1.5">
           <Button size="sm" disabled={!chatOk} onClick={() => openAiDialog("create")} data-testid="ai-open-create"><Sparkles size={13} /> Créer une carte</Button>
           <Button size="sm" disabled={!chatOk} onClick={() => openAiDialog("frames")} data-testid="ai-open-frames"><Frame size={13} /> Générer un cadre</Button>

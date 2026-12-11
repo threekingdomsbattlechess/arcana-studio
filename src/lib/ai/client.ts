@@ -14,6 +14,8 @@ export class AiRequestError extends Error {
   }
 }
 
+export const AI_CALL_EVENT = "arcana:ai-call";
+
 function headers(): Record<string, string> {
   const code = useSettings.getState().aiAccessCode.trim();
   return { "content-type": "application/json", ...(code ? { "x-arcana-access": code } : {}) };
@@ -31,6 +33,8 @@ export async function aiPost<T>(path: string, body: unknown, signal?: AbortSigna
   if (!res.ok || !data) {
     throw new AiRequestError(data?.error ?? `Erreur ${res.status}`, data?.code ?? "provider_error", res.status);
   }
+  // Prévient le suivi des coûts (administrateur) qu'un appel facturé vient d'avoir lieu.
+  window.dispatchEvent(new Event(AI_CALL_EVENT));
   return data;
 }
 

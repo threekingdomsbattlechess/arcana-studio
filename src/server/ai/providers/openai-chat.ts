@@ -4,6 +4,7 @@
  */
 import "server-only";
 import type { ChatConfig } from "../config";
+import { recordUsage } from "../usage";
 import { AiProviderError, type StructuredProvider, type StructuredRequest } from "./types";
 
 export class OpenAIChatProvider implements StructuredProvider {
@@ -40,9 +41,22 @@ export class OpenAIChatProvider implements StructuredProvider {
     }
     const body = (await res.json().catch(() => null)) as {
       error?: { message?: string };
+      model?: string;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
       choices?: { finish_reason?: string; message?: { content?: string | null; refusal?: string | null } }[];
     } | null;
     if (!res.ok) throw new AiProviderError(`Erreur du fournisseur (${res.status}) : ${body?.error?.message ?? "réponse invalide"}`, "provider_error", res.status === 429 ? 429 : 502);
+    if (body?.usage) {
+      const cached = body.usage.prompt_tokens_details?.cached_tokens ?? 0;
+      await recordUsage({
+        provider: "openai",
+        model: body.model || this.model,
+        task: req.task,
+        inputTokens: (body.usage.prompt_tokens ?? 0) - cached,
+        cacheReadTokens: cached,
+        outputTokens: body.usage.completion_tokens ?? 0,
+      });
+    }
     const choice = body?.choices?.[0];
     if (choice?.message?.refusal) throw new AiProviderError("Le modèle a refusé cette demande.", "refused", 422);
     if (choice?.finish_reason === "length") throw new AiProviderError("Réponse trop longue, interrompue par le fournisseur.", "invalid_output");
