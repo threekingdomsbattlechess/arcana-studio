@@ -72,6 +72,12 @@ Quand les deux clés sont présentes, chaque tâche va au fournisseur le plus ad
 
 Cadre image ou vectoriel : l'image est bien plus riche (matières, lumière, gravures) mais ne se modifie pas forme par forme et dépend de la résolution (1024 × 1536) ; le vectoriel reste entièrement éditable et net à toute taille, avec un rendu plus géométrique.
 
+**Mise en page vérifiée** : chaque carte créée par l'IA passe par `src/lib/layout/fit.ts` (texte mesuré par Konva) : titre, type, statistiques et pied de carte réduits pour tenir sur une ligne ; capacités et ambiance réduites ensemble et placées sans chevauchement au-dessus de la zone de statistiques ; ornements ramenés dans les marges, ou retirés s'ils masquent un texte. Les corrections sont listées avant ouverture. Bouton « Vérifier la mise en page » dans le panneau IA pour n'importe quelle carte (annulable).
+
+**Bibliothèque de formes** : 407 formes vectorielles originales (`src/lib/shapes`) — symboles, étoiles, gemmes, rosaces, coins, séparateurs, pastilles et blasons, cartouches, motifs — insérables depuis l'outil « Bibliothèque de formes » (recherche, couleurs) en calques éditables. Claude les cite par identifiant (`ornaments` du plan de création).
+
+**Fonds de carte** : option « Générer aussi le fond de carte » à la création (Claude rédige le prompt, OpenAI dessine) et usage « Fond de carte » dans la génération d'images. Le fond est posé sous les zones et les textes et enregistré dans « Ma bibliothèque → Images », où le bouton « Comme fond » le réutilise sur n'importe quelle carte.
+
 **Suivi des coûts** (avec DATABASE_URL) : chaque appel enregistre les jetons facturés que renvoie l'API (table `ai_usage`, migration 004, créée automatiquement au premier appel si besoin) et son coût estimé aux tarifs publics (`src/server/ai/pricing.ts` ; modèle inconnu = « tarif inconnu », non compté). L'administrateur voit dans le panneau IA le solde estimé et, en cliquant dessus, la fenêtre « Consommation IA » : il y saisit le crédit affiché dans la console du fournisseur ; le solde = crédit − coûts enregistrés depuis. Ni Anthropic ni OpenAI ne fournissent d'API publique de solde : le chiffre exact reste celui de leur console.
 
 ## Site privé (accès réservé au propriétaire)

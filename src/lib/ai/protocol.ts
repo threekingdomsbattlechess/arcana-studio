@@ -143,7 +143,26 @@ export const createPlanSchema = z.object({
     .max(20),
   /** Calques vectoriels supplémentaires (ornements…), chacun encodé en JSON. */
   extraLayersJson: z.array(z.string().max(30_000)).max(30),
+  /** Formes du catalogue (identifiants), en coordonnées relatives à la carte */
+  ornaments: z
+    .array(
+      z.object({
+        shapeId: z.string().max(80),
+        x: z.number(),
+        y: z.number(),
+        width: z.number(),
+        height: z.number(),
+        rotation: z.number(),
+        mirror: z.enum(["none", "x", "y", "xy"]),
+        color: z.string().max(9),
+        accent: z.string().max(9),
+      }),
+    )
+    .max(24)
+    .default([]),
   illustrationPrompt: z.string().max(2000),
+  /** Prompt (anglais) du fond de carte, généré par le modèle d'images si demandé ; "" = aucun */
+  backgroundPrompt: z.string().max(2000).default(""),
 });
 export type CreatePlan = z.infer<typeof createPlanSchema>;
 
@@ -159,7 +178,12 @@ export const CREATE_PLAN_JSON_SCHEMA = obj({
   stats: str,
   colorOverrides: { type: "array", items: obj({ role: { type: "string", enum: ROLE_IDS }, color: str }) },
   extraLayersJson: strArr,
+  ornaments: {
+    type: "array",
+    items: obj({ shapeId: str, x: { type: "number" }, y: { type: "number" }, width: { type: "number" }, height: { type: "number" }, rotation: { type: "number" }, mirror: { type: "string", enum: ["none", "x", "y", "xy"] }, color: str, accent: str }),
+  },
   illustrationPrompt: str,
+  backgroundPrompt: str,
 });
 
 export const createRequestSchema = z.object({

@@ -12,6 +12,8 @@ import { LibraryDialog } from "./LibraryDialog";
 import { SaveToLibraryDialog } from "./SaveToLibraryDialog";
 import { CollectionDialog } from "../collection/CollectionDialog";
 
+import { ShapeLibraryDialog } from "./ShapeLibraryDialog";
+
 export function Dialogs() {
   const dialog = useEditor((s) => s.dialog);
   const close = () => useEditor.getState().openDialog(null);
@@ -26,6 +28,7 @@ export function Dialogs() {
     case "templates": return <TemplatesDialog onClose={close} />;
     case "library": return <LibraryDialog onClose={close} />;
     case "collection": return <CollectionDialog onClose={close} />;
+    case "shapes": return <ShapeLibraryDialog onClose={close} />;
     case "saveFrame":
     case "saveTemplate":
     case "saveElement":

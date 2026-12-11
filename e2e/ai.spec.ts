@@ -201,6 +201,63 @@ test("18-19 : créer un cadre avec l'IA, parties structurelles éditables et ouv
   expect(png.data[border + 3]).toBe(255);
 });
 
+test("fond de carte généré par OpenAI à la création, enregistré puis réutilisé depuis la bibliothèque", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("start-ai").click();
+  await page.getByTestId("ai-create-prompt").fill("Dragon des cerisiers, fond aquarelle pastel");
+  await page.getByTestId("ai-create-run").click();
+  await expect(page.getByTestId("ai-create-plan")).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("ai-create-background").setChecked(true);
+  await expect(page.getByTestId("ai-create-plan")).toContainText("Fond prévu : Soft pastel watercolor");
+  await page.getByTestId("ai-create-open").click();
+  await expect(page.getByTestId("layer-row-Fond — Dragon des cerisiers")).toBeVisible({ timeout: 20_000 });
+  const layers = await layersOf(page);
+  const bg = layers.find((l) => l.role === "background" && l.type === "image")!;
+  expect(bg).toMatchObject({ locked: true, x: 0, y: 0 });
+  // Juste au-dessus du contour et du cadre intérieur, sous les zones
+  const roles = layers.map((l) => l.role);
+  expect(roles.indexOf("background")).toBe(Math.max(roles.lastIndexOf("outer"), roles.lastIndexOf("inner")) + 1);
+  const draw = (await mockLog()).filter((l) => l.api === "images.generate").find((l) => String(l.prompt).includes("Soft pastel watercolor"))!;
+  expect(draw).toMatchObject({ size: "1024x1536" });
+  expect(String(draw.prompt)).toContain("Full-bleed trading card background");
+
+  // La banque personnelle : réutilisation sur une autre carte
+  await page.getByTestId("btn-library").click();
+  await page.getByTestId("library-tab-image").click();
+  const item = page.getByTestId("library-item-Fond — Dragon des cerisiers");
+  await expect(item).toBeVisible();
+  await page.keyboard.press("Escape");
+  await templateCard(page);
+  await page.getByTestId("btn-library").click();
+  await page.getByTestId("library-tab-image").click();
+  await page.getByTestId("library-item-Fond — Dragon des cerisiers").getByTestId("library-use-background").click();
+  const after = await layersOf(page);
+  expect(after.filter((l) => l.role === "background" && l.type === "image")).toHaveLength(1);
+});
+
+test("bibliothèque de formes : recherche et insertion en calques éditables ; vérification de la mise en page", async ({ page }) => {
+  await templateCard(page);
+  await page.getByTestId("tool-shapes").click();
+  await expect(page.getByTestId("shape-item")).toHaveCount(240);
+  await page.getByTestId("shapes-search").fill("flamme");
+  await expect(page.getByTestId("shape-item").first()).toHaveAttribute("data-shape-id", "symbol-flame");
+  await page.getByTestId("shape-item").first().click();
+  const layers = await layersOf(page);
+  const g = layers.find((l) => l.name === "Flamme")!;
+  expect(g.type).toBe("group");
+  expect((g.children as AnyLayer[]).map((c) => c.type)).toEqual(["path", "path"]);
+  // Un titre trop long est réduit pour tenir sur une ligne (annulable en une étape)
+  await selectLayer(page, "Titre");
+  await page.getByTestId("prop-text").fill("Gardienne Éternelle des Brumes du Septentrion");
+  await page.getByTestId("prop-text").blur();
+  const before = flat(await layersOf(page)).find((l) => l.type === "text" && l.role === "title")!;
+  await openPanel(page);
+  await page.getByTestId("ai-verify-layout").click();
+  await expect(page.getByText(/titre réduit/)).toBeVisible();
+  const after = flat(await layersOf(page)).find((l) => l.type === "text" && l.role === "title")!;
+  expect(after.fontSize as number).toBeLessThan(before.fontSize as number);
+});
+
 test("cadre en image : Claude rédige les briefs, OpenAI dessine, fenêtre découpée", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("start-ai-frames").click();
@@ -239,10 +296,25 @@ test("8.1 : créer une carte complète avec l'IA (structure, textes, couleurs, i
   await page.getByTestId("ai-create-prompt").fill("Crée une carte de dragon asiatique, avec un cadre pastel bleu et violet, une illustration manga et des ornements de fleurs de cerisier.");
   await page.getByTestId("ai-create-run").click();
   await expect(page.getByTestId("ai-create-plan")).toContainText("Dragon des cerisiers", { timeout: 20_000 });
+  // Vérification de la mise en page avant ouverture (mesure réelle du texte dans le navigateur)
+  const checks = page.getByTestId("ai-create-checks");
+  await expect(checks).toContainText("Capacités");
+  await expect(checks).toContainText("retiré : il masquait le titre");
+  await expect(checks).toContainText("Formes inconnues ignorées : forme-inventee");
   await page.getByTestId("ai-create-open").click();
   await expect(page.getByTestId("project-title")).toHaveValue("Dragon des cerisiers");
   await expect(page.getByTestId("layer-row-Illustration IA")).toBeVisible({ timeout: 20_000 });
-  const layers = flat(await layersOf(page));
+  const tree = await layersOf(page);
+  const layers = flat(tree);
+  // Formes du catalogue citées par l'IA : deux coins conservés, la pastille sur le titre retirée
+  const catalog = tree.find((l) => l.name === "Ornements du catalogue")!;
+  expect((catalog.children as AnyLayer[]).map((c) => c.name)).toEqual(["Coin volute fin", "Coin volute fin"]);
+  // Capacités et ambiance sans chevauchement, dans la zone de texte, au-dessus des statistiques
+  const rules = layers.find((l) => l.type === "text" && l.role === "text")!;
+  const flavor = layers.find((l) => l.type === "text" && l.role === "flavor")!;
+  const statsZone = layers.find((l) => l.role === "stats" && l.type === "rect")!;
+  expect(rules.y + rules.height).toBeLessThanOrEqual(flavor.y + 0.5);
+  expect(flavor.y + flavor.height).toBeLessThanOrEqual(statsZone.y + 0.5);
   expect(layers.find((l) => l.type === "text" && l.role === "title")!.text).toBe("Dragon des cerisiers");
   expect(layers.find((l) => l.type === "text" && l.role === "stats")!.text).toBe("4/4");
   expect(layers.find((l) => l.role === "outer")!.fill).toEqual({ kind: "solid", color: "#9DB4F0" });

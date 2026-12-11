@@ -12,6 +12,7 @@ import { collectAssetIds, findLayer, normalizeSelection, sortByStackOrder } from
 import type { AssetMeta, Card, CardFace, Id, Layer, LayerRole } from "@/lib/document/types";
 import type { Operation } from "@/lib/operations/types";
 import { mmToDoc } from "@/lib/geometry/units";
+import { coverCrop } from "@/lib/ai/build";
 import { saveAsset } from "@/lib/storage/db";
 import { faceThumbnail } from "@/components/canvas/offscreen";
 import { buildCardBack, buildTemplate } from "@/lib/templates/build";
@@ -326,6 +327,44 @@ export async function insertElement(item: LibraryItem) {
   const ops = await importAssets(d.assets, d.assetData);
   const copies = d.layers.map(cloneWithNewIds);
   st.dispatch([...ops, ...copies.map((layer) => ({ type: "add_layer" as const, layer }))], `Insérer « ${item.name} »`, { select: copies.map((c) => c.id) });
+}
+
+/**
+ * Pose une image comme fond de carte : calque verrouillé couvrant toute la face,
+ * placé juste au-dessus du contour et du cadre intérieur (sous les zones et les textes).
+ */
+export async function setImageAsBackground(dataUrl: string, meta: AssetMeta, name = "Fond de carte"): Promise<string | null> {
+  const st = getState();
+  const face = selectFace(st);
+  if (!face) return null;
+  const assetId = newId("a");
+  await saveAsset(assetId, dataUrl);
+  st.addAssetData(assetId, dataUrl);
+  const { width: W, height: H } = cardSizeDoc();
+  const layer = createImage({ assetId, name, x: 0, y: 0, width: W, height: H });
+  layer.crop = coverCrop(meta.width || W, meta.height || H, W, H);
+  layer.role = "background";
+  layer.locked = true;
+  let index = 0;
+  face.layers.forEach((l, i) => {
+    if (l.role === "outer" || l.role === "inner" || l.role === "background") index = i + 1;
+  });
+  const ok = st.dispatch([{ type: "add_asset", asset: { ...meta, id: assetId } }, { type: "add_layer", layer, parentId: null, index }], `Fond de carte « ${name} »`, { select: [layer.id] });
+  return ok ? layer.id : null;
+}
+
+/** Enregistre une image (générée ou importée) dans la bibliothèque personnelle, catégorie Images. */
+export async function saveDataUrlToLibrary(dataUrl: string, name: string, tags: string[] = []): Promise<void> {
+  const { loadImage } = await import("@/lib/assets/import");
+  const img = await loadImage(dataUrl).catch(() => null);
+  const mime = /^data:([^;]+)/.exec(dataUrl)?.[1] ?? "image/png";
+  const meta: AssetMeta = { id: newId("a"), name: `${name}.png`, mime, width: img?.naturalWidth || 1024, height: img?.naturalHeight || 1536, bytes: Math.round((dataUrl.length * 3) / 4) };
+  await lib.createItem({ name, tags, payload: { kind: "image", data: { dataUrl, meta } }, thumbnail: dataUrl.length < 400_000 ? dataUrl : undefined });
+}
+
+export async function applyImageItemAsBackground(item: LibraryItem) {
+  if (item.payload.kind !== "image") return;
+  await setImageAsBackground(item.payload.data.dataUrl, item.payload.data.meta, item.name);
 }
 
 export async function insertImageItem(item: LibraryItem) {

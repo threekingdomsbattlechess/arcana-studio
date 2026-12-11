@@ -90,12 +90,19 @@ const createPlan = () => ({
   title: "Dragon des cerisiers",
   manaCost: "3✦",
   typeLine: "Créature — Dragon",
-  rules: "Vol\nQuand ce dragon arrive, regardez les trois cartes du dessus de votre bibliothèque.",
+  rules: "Vol, vigilance\nQuand ce dragon arrive, regardez les trois cartes du dessus de votre bibliothèque, puis remettez-les dans l'ordre de votre choix.\n2✦ : Le dragon gagne +1/+1 jusqu'à la fin du tour.\nÀ la fin de votre tour, si vous contrôlez trois fleurs ou plus, piochez une carte.",
   flavor: "« Ses ailes sèment des pétales. »",
   stats: "4/4",
   colorOverrides: [{ role: "outer", color: "#9DB4F0" }, { role: "inner", color: "#C9B6F2" }],
-  extraLayersJson: [JSON.stringify({ type: "star", name: "Fleur de cerisier", role: "ornament", x: 40, y: 40, width: 90, height: 90, points: 5, innerRatio: 0.5, fill: { kind: "solid", color: "#F6B8D0" } })],
+  extraLayersJson: [JSON.stringify({ type: "star", name: "Fleur de cerisier", role: "ornament", x: 20, y: 420, width: 90, height: 90, points: 5, innerRatio: 0.5, fill: { kind: "solid", color: "#F6B8D0" } })],
+  ornaments: [
+    { shapeId: "corner-curl-thin", x: 0.025, y: 0.012, width: 0.06, height: 0.042, rotation: 0, mirror: "none", color: "#F6B8D0", accent: "" },
+    { shapeId: "corner-curl-thin", x: 0.92, y: 0.012, width: 0.06, height: 0.042, rotation: 0, mirror: "x", color: "#F6B8D0", accent: "" },
+    { shapeId: "badge-circle", x: 0.4, y: 0.07, width: 0.1, height: 0.07, rotation: 0, mirror: "none", color: "", accent: "" },
+    { shapeId: "forme-inventee", x: 0.5, y: 0.3, width: 0.1, height: 0.1, rotation: 0, mirror: "none", color: "", accent: "" },
+  ],
   illustrationPrompt: "An asian dragon among cherry blossoms, manga style, pastel blue and violet",
+  backgroundPrompt: "Soft pastel watercolor texture with faint cherry petals",
 });
 
 function framePlan(body) {

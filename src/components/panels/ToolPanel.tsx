@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { MousePointer2, Hand, Type, Square, Circle, Hexagon, Star, Minus, PenTool, ImagePlus, LayoutPanelTop } from "lucide-react";
+import { MousePointer2, Hand, Type, Square, Circle, Hexagon, Star, Minus, PenTool, ImagePlus, LayoutPanelTop, Shapes } from "lucide-react";
 import { ZONE_PRESETS, addZone } from "@/store/library-actions";
 import { useEditor, type ToolId } from "@/store/editor";
 import { importImageFiles } from "@/store/actions";
@@ -65,6 +65,9 @@ export function ToolPanel() {
       ))}
       <div className="my-1 h-px w-6 bg-[var(--border)]" />
       <ZoneMenu />
+      <IconButton label="Bibliothèque de formes" onClick={() => useEditor.getState().openDialog("shapes")} data-testid="tool-shapes">
+        <Shapes size={17} />
+      </IconButton>
       <IconButton label="Importer une image (PNG, JPEG, WebP, SVG)" shortcut="I" onClick={() => inputRef.current?.click()} data-testid="tool-image">
         <ImagePlus size={17} />
       </IconButton>

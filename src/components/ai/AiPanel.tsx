@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Columns2, FileText, Frame, ImagePlus, Loader2, ScanSearch, Send, Sparkles, Undo2, Wand2, X } from "lucide-react";
 import { useAi, type ChatMessage, type Proposal } from "@/store/ai";
-import { applyProposal, refreshAiStatus, rejectProposal, sendAssist, undoProposal } from "@/store/ai-actions";
+import { applyProposal, refreshAiStatus, rejectProposal, sendAssist, undoProposal, verifyCurrentLayout } from "@/store/ai-actions";
 import { useEditor, useLayers } from "@/store/editor";
 import { useSettings } from "@/store/settings";
 import { findLayer } from "@/lib/document/tree";
@@ -167,6 +167,21 @@ export function AiPanel() {
           <Button size="sm" disabled={!imageOk} onClick={() => openAiDialog("images")} data-testid="ai-open-images"><ImagePlus size={13} /> Illustration</Button>
           <Button size="sm" disabled={!imageOk || selImage?.type !== "image"} title={selImage?.type === "image" ? undefined : "Sélectionnez un calque image"} onClick={() => openAiDialog("retouch", { layerId: selImage?.id })} data-testid="ai-open-retouch"><Wand2 size={13} /> Retoucher</Button>
         </div>
+        <Button
+          size="sm"
+          className="w-full"
+          onClick={async () => {
+            const r = await verifyCurrentLayout();
+            if (!r) return;
+            const toast = useEditor.getState().toast;
+            if (!r.fixes.length && !r.warnings.length) toast("Mise en page correcte : aucun débordement ni chevauchement.", "success");
+            else toast([...r.fixes, ...r.warnings].join(" "), r.warnings.length ? "error" : "success");
+          }}
+          data-testid="ai-verify-layout"
+          title="Ajuste les textes à leur zone, supprime les chevauchements et ramène les ornements dans les marges (annulable)"
+        >
+          <ScanSearch size={13} /> Vérifier la mise en page
+        </Button>
         {comparison && <Button size="sm" className="w-full" onClick={() => openAiDialog("compare")} data-testid="ai-open-compare"><Columns2 size={13} /> Avant / après : {comparison.label.slice(0, 30)}</Button>}
       </div>
       <ul ref={listRef} className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto p-3" aria-live="polite" data-testid="ai-messages">

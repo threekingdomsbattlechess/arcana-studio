@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useAi } from "@/store/ai";
 import { errorText, generateImages, insertGeneratedImage } from "@/store/ai-actions";
+import { saveDataUrlToLibrary, setImageAsBackground } from "@/store/library-actions";
 import { useEditor } from "@/store/editor";
 import type { GeneratedImage, ImageSize } from "@/lib/ai/protocol";
 import { STYLES } from "@/lib/templates/styles";
@@ -45,15 +46,23 @@ export function AiImagesDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inserted, setInserted] = useState<Set<number>>(new Set());
+  const [usage, setUsageState] = useState<"illustration" | "background">(args?.mode === "background" ? "background" : "illustration");
+  const [saved, setSaved] = useState<Set<number>>(new Set());
+  const setUsage = (u: "illustration" | "background") => {
+    setUsageState(u);
+    if (u === "background") setSize("1024x1536");
+  };
 
   const run = async () => {
     setError(null);
     setResults([]);
     setInserted(new Set());
+    setSaved(new Set());
     setBusy(true);
     try {
       const ref = reference ? await fileToB64(reference) : null;
-      const full = subject ? `${subject} : ${prompt}` : prompt;
+      const base = subject ? `${subject} : ${prompt}` : prompt;
+      const full = usage === "background" ? `Fond de carte à collectionner, plein cadre : ${base}. Texture ou décor décoratif, sans sujet central marqué, sans texte, sans cadre.` : base;
       const res = await generateImages({ prompt: full, style, framing, colors, size, count: Number(count), transparent, reference: ref, refine: refine && (status?.chat.available ?? false) });
       setResults(res.images);
       setUsedPrompt(res.prompt);
@@ -71,12 +80,34 @@ export function AiImagesDialog({ onClose }: { onClose: () => void }) {
     if (id) setInserted((s) => new Set(s).add(i));
   };
 
+  const asBackground = async (i: number) => {
+    const img = results[i];
+    if (!img) return;
+    const dataUrl = `data:${img.mime};base64,${img.data}`;
+    const el = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = reject;
+      im.src = dataUrl;
+    });
+    const id = await setImageAsBackground(dataUrl, { id: "tmp", name: "fond.png", mime: img.mime, width: el.naturalWidth, height: el.naturalHeight, bytes: Math.round((img.data.length * 3) / 4) }, "Fond de carte IA");
+    if (id) setInserted((s) => new Set(s).add(i));
+  };
+  const save = async (i: number) => {
+    const img = results[i];
+    if (!img) return;
+    await saveDataUrlToLibrary(`data:${img.mime};base64,${img.data}`, (usage === "background" ? `Fond — ${prompt}` : prompt).slice(0, 60).trim() || "Image IA", usage === "background" ? ["fond", "ia"] : ["illustration", "ia"]);
+    setSaved((s) => new Set(s).add(i));
+    useEditor.getState().toast("Image enregistrée dans votre bibliothèque (Images)", "success");
+  };
+
   return (
-    <Dialog title="Générer une illustration" onClose={onClose} width={820} footer={<><Button onClick={onClose}>Fermer</Button><Button variant="primary" disabled={busy || !prompt.trim() || !status?.imageGeneration.available} onClick={() => void run()} data-testid="ai-images-run">Générer</Button></>}>
+    <Dialog title="Générer une illustration ou un fond" onClose={onClose} width={820} footer={<><Button onClick={onClose}>Fermer</Button><Button variant="primary" disabled={busy || !prompt.trim() || !status?.imageGeneration.available} onClick={() => void run()} data-testid="ai-images-run">Générer</Button></>}>
       <div className="space-y-3">
         {!status?.imageGeneration.available && <Unavailable reason={status?.imageGeneration.reason} />}
         <textarea aria-label="Description de l'image" data-testid="ai-images-prompt" rows={3} className={textareaCls} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ex. : un dragon asiatique enroulé autour d'un cerisier en fleurs" />
         <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+          <Row label="Usage"><SelectField label="Usage" testId="ai-images-usage" value={usage} options={[{ value: "illustration", label: "Illustration" }, { value: "background", label: "Fond de carte" }]} onChange={setUsage} /></Row>
           <Row label="Sujet"><SelectField label="Sujet" value={subject} options={SUBJECTS.map((s) => ({ value: s, label: s || "Libre" }))} onChange={setSubject} /></Row>
           <Row label="Style"><SelectField label="Style" testId="ai-images-style" value={style} options={[{ value: "", label: "Libre" }, ...STYLES.map((s) => ({ value: s.name, label: s.name }))]} onChange={setStyle} /></Row>
           <Row label="Cadrage"><SelectField label="Cadrage" value={framing} options={FRAMINGS.map((s) => ({ value: s, label: s || "Libre" }))} onChange={setFraming} /></Row>
@@ -102,10 +133,18 @@ export function AiImagesDialog({ onClose }: { onClose: () => void }) {
                     <p className="text-[11px] text-emerald-400">Ajoutée à la carte</p>
                   ) : (
                     <div className="flex flex-col gap-1">
-                      <Button size="sm" variant="primary" disabled={!hasProject} onClick={() => void insert(i, "art")} data-testid="ai-image-insert">Dans la zone d'illustration</Button>
-                      <Button size="sm" disabled={!hasProject} onClick={() => void insert(i, "center")}>Au centre</Button>
+                      {usage === "background" ? (
+                        <Button size="sm" variant="primary" disabled={!hasProject} onClick={() => void asBackground(i)} data-testid="ai-image-background">Comme fond de carte</Button>
+                      ) : (
+                        <>
+                          <Button size="sm" variant="primary" disabled={!hasProject} onClick={() => void insert(i, "art")} data-testid="ai-image-insert">Dans la zone d'illustration</Button>
+                          <Button size="sm" disabled={!hasProject} onClick={() => void insert(i, "center")}>Au centre</Button>
+                          <Button size="sm" disabled={!hasProject} onClick={() => void asBackground(i)}>Comme fond</Button>
+                        </>
+                      )}
                     </div>
                   )}
+                  <Button size="sm" disabled={saved.has(i)} onClick={() => void save(i)} data-testid="ai-image-save">{saved.has(i) ? "Dans ma bibliothèque" : "Enregistrer dans ma bibliothèque"}</Button>
                 </li>
               ))}
             </ul>

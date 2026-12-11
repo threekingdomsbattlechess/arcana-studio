@@ -32,6 +32,9 @@ import { saveAsset } from "@/lib/storage/db";
 import { faceThumbnail } from "@/components/canvas/offscreen";
 import { getState, selectCard, selectFace, selectProject } from "./editor";
 import { startNewProject } from "./persistence";
+import { fixFaceLayout } from "@/lib/layout/fit";
+import { measureTextHeight } from "@/components/canvas/measure";
+import { saveDataUrlToLibrary, setImageAsBackground } from "./library-actions";
 import { useAi, type Proposal } from "./ai";
 
 const msgId = () => newId("m");
@@ -310,20 +313,78 @@ export async function requestCreatePlan(instruction: string, widthMm = 63, heigh
 }
 
 /** Ouvre la carte construite ; génère l'illustration si demandé et possible. */
-export async function openCreatedCard(plan: CreatePlan, opts: { widthMm?: number; heightMm?: number; illustration: boolean }): Promise<{ illustration: "done" | "skipped" | string }> {
-  const { card, title } = buildCardFromPlan(plan, opts.widthMm ?? 63, opts.heightMm ?? 88);
+/** Vérifie et corrige la mise en page d'une face (mesure réelle du texte par Konva). */
+export async function checkLayout(layers: Layer[], widthMm: number, heightMm: number) {
+  if (typeof document !== "undefined" && document.fonts?.ready) await document.fonts.ready;
+  return fixFaceLayout(layers, mmToDoc(widthMm), mmToDoc(heightMm), measureTextHeight);
+}
+
+/** Carte construite à partir du plan, puis vérifiée (débordements, chevauchements, marges). */
+export async function buildCheckedCard(plan: CreatePlan, widthMm = 63, heightMm = 88) {
+  const built = buildCardFromPlan(plan, widthMm, heightMm);
+  const face = built.card.faces[0]!;
+  const r = await checkLayout(face.layers, widthMm, heightMm);
+  face.layers = r.layers;
+  const warnings = [...r.warnings, ...(built.unknownShapes?.length ? [`Formes inconnues ignorées : ${built.unknownShapes.join(", ")}.`] : [])];
+  return { card: built.card, title: built.title, fixes: r.fixes, warnings };
+}
+
+export interface CreatedCardResult {
+  illustration: "done" | "skipped" | string;
+  background: "done" | "skipped" | string;
+  fixes: string[];
+  warnings: string[];
+}
+
+const BACKGROUND_SUFFIX = " Full-bleed trading card background, flat front view, seamless decorative texture, no central subject, no text, no letters, no frame, no border.";
+
+/** Génère un fond de carte (OpenAI), le pose sur la carte courante et l'enregistre dans la bibliothèque personnelle. */
+export async function generateCardBackground(prompt: string, name: string): Promise<void> {
+  const res = await generateImages({ prompt: prompt + BACKGROUND_SUFFIX, size: "1024x1536", count: 1 });
+  const img = res.images[0]!;
+  const dataUrl = `data:${img.mime};base64,${img.data}`;
+  const el = await loadImg(dataUrl);
+  const meta = { id: newId("a"), name: `${name}.png`, mime: img.mime, width: el.naturalWidth, height: el.naturalHeight, bytes: Math.round((img.data.length * 3) / 4) };
+  await setImageAsBackground(dataUrl, meta, name);
+  await saveDataUrlToLibrary(dataUrl, name, ["fond", "ia"]);
+}
+
+export async function openCreatedCard(plan: CreatePlan, opts: { widthMm?: number; heightMm?: number; illustration: boolean; background?: boolean }): Promise<CreatedCardResult> {
+  const { card, title, fixes, warnings } = await buildCheckedCard(plan, opts.widthMm ?? 63, opts.heightMm ?? 88);
   await startNewProject(createProject(title, card));
-  if (!opts.illustration || !plan.illustrationPrompt.trim()) return { illustration: "skipped" };
-  const zone = findArtZone(card.faces[0]!.layers);
-  const ratio = zone ? zone.width / zone.height : 1;
-  const size = ratio > 1.2 ? "1536x1024" : ratio < 0.8 ? "1024x1536" : "1024x1024";
-  try {
-    const res = await generateImages({ prompt: plan.illustrationPrompt, size, count: 1 });
-    await insertGeneratedImage(res.images[0]!, "Illustration IA", "art");
-    return { illustration: "done" };
-  } catch (e) {
-    return { illustration: errorText(e) };
+  const out: CreatedCardResult = { illustration: "skipped", background: "skipped", fixes, warnings };
+  if (opts.illustration && plan.illustrationPrompt.trim()) {
+    const zone = findArtZone(card.faces[0]!.layers);
+    const ratio = zone ? zone.width / zone.height : 1;
+    const size = ratio > 1.2 ? "1536x1024" : ratio < 0.8 ? "1024x1536" : "1024x1024";
+    try {
+      const res = await generateImages({ prompt: plan.illustrationPrompt, size, count: 1 });
+      await insertGeneratedImage(res.images[0]!, "Illustration IA", "art");
+      out.illustration = "done";
+    } catch (e) {
+      out.illustration = errorText(e);
+    }
   }
+  if (opts.background && plan.backgroundPrompt.trim()) {
+    try {
+      await generateCardBackground(plan.backgroundPrompt, `Fond — ${title}`.slice(0, 80));
+      out.background = "done";
+    } catch (e) {
+      out.background = errorText(e);
+    }
+  }
+  return out;
+}
+
+/** Vérifie la face courante et applique les corrections en une seule étape annulable. */
+export async function verifyCurrentLayout(): Promise<{ fixes: string[]; warnings: string[] } | null> {
+  const st = getState();
+  const card = selectCard(st);
+  const face = selectFace(st);
+  if (!card || !face) return null;
+  const r = await checkLayout(face.layers, card.widthMm, card.heightMm);
+  if (r.fixes.length) getState().dispatch([{ type: "replace_layers", layers: r.layers }], "Vérification de la mise en page");
+  return { fixes: r.fixes, warnings: r.warnings };
 }
 
 /* ------------------------------------------------------------------ */

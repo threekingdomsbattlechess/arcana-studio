@@ -1,5 +1,6 @@
 /** Consignes système des différentes tâches IA. */
 import "server-only";
+import { shapeCatalogForPrompt } from "@/lib/shapes/catalog";
 import { CARD_TYPES } from "@/lib/templates/cardTypes";
 import { STYLES } from "@/lib/templates/styles";
 
@@ -49,8 +50,15 @@ L'application construit d'abord un modèle à calques éditables à partir de ty
 - styleId parmi : ${styles}.
 - Textes en français, entièrement ORIGINAUX (aucun nom ni texte de carte existante, aucune marque) : title, manaCost (ex. "2✦" ou "" si sans coût), typeLine, rules (capacités, lignes séparées par \\n), flavor (texte d'ambiance, peut être vide), stats ("x/y" pour une créature, valeur de loyauté pour un planeswalker, sinon "").
 - colorOverrides : couleurs #RRGGBB à appliquer par rôle de zone (outer = contour extérieur, inner = cadre intérieur, art = fond de la zone d'illustration, title, type, text = zone des capacités, stats, ornament, background = fond de carte). N'indique que les rôles dont la couleur doit changer.
-- extraLayersJson : calques vectoriels supplémentaires (ornements, motifs, fleurs…), chacun encodé en JSON, dans une carte de ${widthPx} × ${heightPx} px. Laisse vide si inutile. Pas d'image.
+- LONGUEURS (la mise en page est vérifiée et les textes trop longs sont réduits, mais restez dans ces limites) : title ≤ 22 caractères, typeLine ≤ 32, rules ≤ 4 lignes et 200 caractères au total, flavor ≤ 90 caractères (ou vide si les capacités sont longues).
+- ornaments : formes de la BIBLIOTHÈQUE (cite uniquement les identifiants du catalogue ci-dessous), en coordonnées RELATIVES à la carte (0..1 ; x, y = coin haut-gauche, width, height), rotation en degrés, mirror ("none", "x", "y", "xy" : utile pour poser un même coin dans les quatre angles), color et accent en #RRGGBB (ou "" pour la palette par défaut). 0 à 12 formes, petites (largeur ≤ 0,14 en général).
+  Zones à NE JAMAIS recouvrir : bandeau du titre (y 0,05 à 0,13), ligne de type (y 0,58 à 0,66), zone de texte (y 0,66 à 0,93), pied de carte (y 0,93 à 0,98). Places libres : les coins et la bordure (x < 0,06 ou x > 0,94 ; en haut, un coin doit finir avant y = 0,05), les bords de la zone d'illustration (y 0,14 à 0,57). Reste à au moins 0,02 des bords de la carte.
+- extraLayersJson : calques vectoriels libres seulement si aucune forme du catalogue ne convient (mêmes zones interdites), dans une carte de ${widthPx} × ${heightPx} px. Laisse vide en général. Pas d'image.
 - illustrationPrompt : description en anglais de l'illustration seule (sujet, style, cadrage, couleurs), sans texte, sans cadre, sans logo. Elle sera générée par un modèle d'images si l'utilisateur l'a configuré.
+- backgroundPrompt : description en anglais d'un FOND DE CARTE (texture ou décor plein cadre assorti au thème : marbre, parchemin, nébuleuse, bois gravé…), sans sujet central, sans texte, sans cadre. Il remplace la couleur unie du cadre si l'utilisateur le demande.
+
+Catalogue des formes (identifiants par catégorie) :
+${shapeCatalogForPrompt()}
 - reply : une phrase en français résumant la carte.
 ${LAYER_FORMAT}`;
 }

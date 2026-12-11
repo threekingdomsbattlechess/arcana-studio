@@ -4,6 +4,7 @@ import { useAi } from "@/store/ai";
 import {
   analysisPreview,
   applyAnalysis,
+  buildCheckedCard,
   applyTexts,
   errorText,
   openCreatedCard,
@@ -19,7 +20,6 @@ import {
   type ImageFrameCandidate,
 } from "@/store/ai-actions";
 import { useEditor } from "@/store/editor";
-import { buildCardFromPlan } from "@/lib/ai/build";
 import type { AnalysisResult, CreatePlan, TextPlan } from "@/lib/ai/protocol";
 import { getCardType } from "@/lib/templates/cardTypes";
 import { getStyle } from "@/lib/templates/styles";
@@ -37,6 +37,8 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   const status = useAi((s) => s.status);
   const [prompt, setPrompt] = useState("");
   const [withIllustration, setWithIllustration] = useState(true);
+  const [withBackground, setWithBackground] = useState(false);
+  const [checks, setChecks] = useState<{ fixes: string[]; warnings: string[] } | null>(null);
   const [plan, setPlan] = useState<CreatePlan | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -51,7 +53,8 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
     try {
       const p = await requestCreatePlan(prompt);
       setPlan(p);
-      const { card } = buildCardFromPlan(p, 63, 88);
+      const { card, fixes, warnings } = await buildCheckedCard(p, 63, 88);
+      setChecks({ fixes, warnings });
       setPreview(await faceThumbnail(card, card.faces[0]!, {}, 240).catch(() => null));
     } catch (e) {
       setError(errorText(e));
@@ -61,13 +64,16 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   };
   const open = async () => {
     if (!plan) return;
-    setBusy(withIllustration && imageOk ? "Création de la carte et génération de l'illustration…" : "Création de la carte…");
-    const r = await openCreatedCard(plan, { illustration: withIllustration && imageOk });
+    const bg = withBackground && imageOk && !!plan.backgroundPrompt.trim();
+    setBusy(withIllustration && imageOk ? `Création de la carte et génération de l'illustration${bg ? " et du fond" : ""}…` : bg ? "Création de la carte et génération du fond…" : "Création de la carte…");
+    const r = await openCreatedCard(plan, { illustration: withIllustration && imageOk, background: bg });
     setBusy(null);
-    if (r.illustration !== "done" && r.illustration !== "skipped") {
-      useEditor.getState().toast(`Carte créée, mais l'illustration n'a pas pu être générée : ${r.illustration}`, "error");
+    const failed = [r.illustration, r.background].filter((v) => v !== "done" && v !== "skipped");
+    if (failed.length) {
+      useEditor.getState().toast(`Carte créée, mais une génération d'image a échoué : ${failed.join(" ; ")}`, "error");
     } else {
-      useEditor.getState().toast(r.illustration === "done" ? "Carte créée avec son illustration" : "Carte créée (sans illustration générée)", "success");
+      const parts = [r.illustration === "done" && "son illustration", r.background === "done" && "son fond (enregistré dans votre bibliothèque)"].filter(Boolean);
+      useEditor.getState().toast(parts.length ? `Carte créée avec ${parts.join(" et ")}` : "Carte créée (sans image générée)", "success");
     }
     onClose();
   };
@@ -77,6 +83,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
         {!status?.chat.available && <Unavailable reason={status?.chat.reason} />}
         <textarea aria-label="Description de la carte" data-testid="ai-create-prompt" rows={3} className={textareaCls} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ex. : Crée une carte de dragon asiatique, avec un cadre pastel bleu et violet, une illustration manga et des ornements de fleurs de cerisier." />
         <Toggle label={imageOk ? "Générer aussi l'illustration (système B)" : "Générer l'illustration — indisponible : aucun générateur d'images configuré"} checked={withIllustration && imageOk} onChange={setWithIllustration} testId="ai-create-illustration" />
+        {imageOk && <Toggle label="Générer aussi le fond de carte (OpenAI), enregistré dans ma bibliothèque" checked={withBackground} onChange={setWithBackground} testId="ai-create-background" />}
         <Busy on={!!busy} label={busy ?? ""} />
         <ErrorBox error={error} />
         {plan && (
@@ -91,6 +98,16 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
               {plan.stats && <p>{plan.stats}</p>}
               <p className="text-[var(--muted)]">{plan.reply}</p>
               {plan.illustrationPrompt && <p className="text-[11px] text-[var(--muted)]">Illustration prévue : {plan.illustrationPrompt}</p>}
+              {withBackground && plan.backgroundPrompt && <p className="text-[11px] text-[var(--muted)]">Fond prévu : {plan.backgroundPrompt}</p>}
+              {checks && (checks.fixes.length > 0 || checks.warnings.length > 0) && (
+                <div className="rounded border border-[var(--border)] p-1.5 text-[11px]" data-testid="ai-create-checks">
+                  <p className="font-medium">Mise en page vérifiée :</p>
+                  <ul className="list-disc pl-4">
+                    {checks.fixes.map((f) => <li key={f}>{f}</li>)}
+                    {checks.warnings.map((w) => <li key={w} className="text-amber-300">{w}</li>)}
+                  </ul>
+                </div>
+              )}
               <p className="text-[11px] text-[var(--muted)]">La carte est construite en calques éditables : textes, formes et illustration restent indépendants.</p>
             </div>
           </div>

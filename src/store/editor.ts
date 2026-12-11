@@ -106,7 +106,8 @@ export type DialogId =
   | "saveFrame"
   | "saveTemplate"
   | "saveElement"
-  | "savePalette";
+  | "savePalette"
+  | "shapes";
 
 let toastSeq = 0;
 

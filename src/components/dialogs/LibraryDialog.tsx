@@ -6,7 +6,7 @@ import { useSettings } from "@/store/settings";
 import * as lib from "@/lib/library/store";
 import { KIND_LABELS, LIBRARY_KINDS, matchesQuery, parseItemFile, serializeItem, type LibraryItem, type LibraryKind } from "@/lib/library/types";
 import { proposeLibraryItem } from "@/store/community-actions";
-import { applyFrame, applyPersonalTemplate, insertElement, insertImageItem, openFrameInEditor, saveImageToLibrary } from "@/store/library-actions";
+import { applyFrame, applyPersonalTemplate, insertElement, insertImageItem, applyImageItemAsBackground, openFrameInEditor, saveImageToLibrary } from "@/store/library-actions";
 import { downloadBlob, safeFilename } from "@/lib/export/raster";
 import { getState } from "@/store/editor";
 import { Dialog } from "../ui/Dialog";
@@ -128,6 +128,9 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
                       <Button size="sm" variant="primary" onClick={() => void use(item)} data-testid="library-use">
                         {item.payload.kind === "frame" ? "Utiliser ce cadre" : item.payload.kind === "template" ? "Nouveau projet" : item.payload.kind === "palette" ? "Charger" : "Insérer"}
                       </Button>
+                    )}
+                    {item.payload.kind === "image" && hasProject && (
+                      <Button size="sm" onClick={async () => { await applyImageItemAsBackground(item); onClose(); }} title="Couvre toute la carte, sous les zones et les textes" data-testid="library-use-background">Comme fond</Button>
                     )}
                     {item.payload.kind === "frame" && (
                       <>

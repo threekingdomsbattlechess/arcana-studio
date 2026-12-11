@@ -9,6 +9,8 @@ import { mmToDoc } from "../geometry/units";
 import { buildTemplate } from "../templates/build";
 import type { Operation } from "../operations/types";
 import { completeLayer } from "./convert";
+import { getShape } from "../shapes/catalog";
+import { instantiateShape } from "../shapes/instantiate";
 import type { AnalysisResult, CreatePlan, TextPlan } from "./protocol";
 
 const HEX = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -57,6 +59,8 @@ function applyMana(group: GroupLayer, cost: string): GroupLayer | null {
 export interface BuiltCard {
   card: Card;
   title: string;
+  /** Identifiants de formes cités par l'IA mais absents du catalogue */
+  unknownShapes?: string[];
 }
 
 /** Carte complète à partir d'un plan : modèle à calques + textes + couleurs + ornements. */
@@ -116,10 +120,32 @@ export function buildCardFromPlan(plan: CreatePlan, widthMm: number, heightMm: n
     g.role = "ornament";
     front.push(g);
   }
+  // Formes de la bibliothèque citées par identifiant (identifiant inconnu : ignoré et signalé).
+  const W = mmToDoc(widthMm);
+  const H = mmToDoc(heightMm);
+  const shapes: Layer[] = [];
+  const unknownShapes: string[] = [];
+  for (const o of plan.ornaments) {
+    const def = getShape(o.shapeId);
+    if (!def) {
+      unknownShapes.push(o.shapeId);
+      continue;
+    }
+    const w = Math.max(0.01, Math.min(1, o.width)) * W;
+    const h = Math.max(0.01, Math.min(1, o.height)) * H;
+    const colors = { ...(HEX.test(o.color) ? { main: o.color } : {}), ...(HEX.test(o.accent) ? { accent: o.accent } : {}) };
+    shapes.push(instantiateShape(def, { x: o.x * W, y: o.y * H, width: w, height: h, rotation: o.rotation || 0, flipX: o.mirror === "x" || o.mirror === "xy", flipY: o.mirror === "y" || o.mirror === "xy" }, colors));
+  }
+  if (shapes.length) {
+    const g = createGroup(shapes, "Ornements du catalogue");
+    g.role = "ornament";
+    front.push(g);
+  }
   card.faces[0]!.layers = front;
   if (built.back) card.faces.push({ ...createFace("Verso", built.background), layers: built.back });
   if (plan.illustrationPrompt.trim()) card.metadata = { ...card.metadata, illustrationPrompt: plan.illustrationPrompt.slice(0, 2000) };
-  return { card, title: plan.title || "Carte IA" };
+  if (plan.backgroundPrompt.trim()) card.metadata = { ...card.metadata, backgroundPrompt: plan.backgroundPrompt.slice(0, 2000) };
+  return { card, title: plan.title || "Carte IA", unknownShapes };
 }
 
 /** Opérations qui écrivent un contenu textuel dans les calques texte correspondants. */
