@@ -1,0 +1,326 @@
+"use client";
+import { useEffect, useState, type ReactNode } from "react";
+import { useAi } from "@/store/ai";
+import {
+  analysisPreview,
+  applyAnalysis,
+  applyTexts,
+  errorText,
+  openCreatedCard,
+  openFrameCandidate,
+  refreshAiStatus,
+  requestAnalysis,
+  requestCreatePlan,
+  requestFrames,
+  requestTexts,
+  type FrameCandidate,
+} from "@/store/ai-actions";
+import { useEditor } from "@/store/editor";
+import { buildCardFromPlan } from "@/lib/ai/build";
+import type { AnalysisResult, CreatePlan, TextPlan } from "@/lib/ai/protocol";
+import { getCardType } from "@/lib/templates/cardTypes";
+import { getStyle } from "@/lib/templates/styles";
+import { faceThumbnail } from "../canvas/offscreen";
+import { Dialog } from "../ui/Dialog";
+import { Button, Row, SelectField, Toggle } from "../ui/primitives";
+import { AiImagesDialog } from "./AiImagesDialog";
+import { AiRetouchDialog } from "./AiRetouchDialog";
+import { Busy, ErrorBox, Unavailable, textareaCls } from "./parts";
+
+/* ------------------------------------------------------------------ */
+
+function CreateDialog({ onClose }: { onClose: () => void }) {
+  const status = useAi((s) => s.status);
+  const [prompt, setPrompt] = useState("");
+  const [withIllustration, setWithIllustration] = useState(true);
+  const [plan, setPlan] = useState<CreatePlan | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const imageOk = status?.imageGeneration.available ?? false;
+
+  const run = async () => {
+    setError(null);
+    setPlan(null);
+    setPreview(null);
+    setBusy("Conception de la carte…");
+    try {
+      const p = await requestCreatePlan(prompt);
+      setPlan(p);
+      const { card } = buildCardFromPlan(p, 63, 88);
+      setPreview(await faceThumbnail(card, card.faces[0]!, {}, 240).catch(() => null));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const open = async () => {
+    if (!plan) return;
+    setBusy(withIllustration && imageOk ? "Création de la carte et génération de l'illustration…" : "Création de la carte…");
+    const r = await openCreatedCard(plan, { illustration: withIllustration && imageOk });
+    setBusy(null);
+    if (r.illustration !== "done" && r.illustration !== "skipped") {
+      useEditor.getState().toast(`Carte créée, mais l'illustration n'a pas pu être générée : ${r.illustration}`, "error");
+    } else {
+      useEditor.getState().toast(r.illustration === "done" ? "Carte créée avec son illustration" : "Carte créée (sans illustration générée)", "success");
+    }
+    onClose();
+  };
+  return (
+    <Dialog title="Créer une carte avec l'IA" onClose={onClose} width={640} footer={<><Button onClick={onClose}>Fermer</Button>{plan ? <Button variant="primary" disabled={!!busy} onClick={() => void open()} data-testid="ai-create-open">Ouvrir cette carte</Button> : <Button variant="primary" disabled={!!busy || !prompt.trim() || !status?.chat.available} onClick={() => void run()} data-testid="ai-create-run">Concevoir</Button>}</>}>
+      <div className="space-y-3">
+        {!status?.chat.available && <Unavailable reason={status?.chat.reason} />}
+        <textarea aria-label="Description de la carte" data-testid="ai-create-prompt" rows={3} className={textareaCls} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ex. : Crée une carte de dragon asiatique, avec un cadre pastel bleu et violet, une illustration manga et des ornements de fleurs de cerisier." />
+        <Toggle label={imageOk ? "Générer aussi l'illustration (système B)" : "Générer l'illustration — indisponible : aucun générateur d'images configuré"} checked={withIllustration && imageOk} onChange={setWithIllustration} testId="ai-create-illustration" />
+        <Busy on={!!busy} label={busy ?? ""} />
+        <ErrorBox error={error} />
+        {plan && (
+          <div className="flex gap-3" data-testid="ai-create-plan">
+            {preview && <img src={preview} alt="Aperçu de la carte" className="w-40 rounded border border-[var(--border)]" />}
+            <div className="min-w-0 space-y-1 text-xs">
+              <p className="font-semibold">{plan.title}</p>
+              <p className="text-[var(--muted)]">{getCardType(plan.typeId).name} · style {getStyle(plan.styleId).name}{plan.manaCost ? ` · coût ${plan.manaCost}` : ""}</p>
+              <p>{plan.typeLine}</p>
+              <p className="whitespace-pre-wrap">{plan.rules}</p>
+              {plan.flavor && <p className="italic">{plan.flavor}</p>}
+              {plan.stats && <p>{plan.stats}</p>}
+              <p className="text-[var(--muted)]">{plan.reply}</p>
+              {plan.illustrationPrompt && <p className="text-[11px] text-[var(--muted)]">Illustration prévue : {plan.illustrationPrompt}</p>}
+              <p className="text-[11px] text-[var(--muted)]">La carte est construite en calques éditables : textes, formes et illustration restent indépendants.</p>
+            </div>
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function FramesDialog({ onClose }: { onClose: () => void }) {
+  const status = useAi((s) => s.status);
+  const [prompt, setPrompt] = useState("");
+  const [count, setCount] = useState<"1" | "2" | "3">("3");
+  const [candidates, setCandidates] = useState<FrameCandidate[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    setError(null);
+    setCandidates([]);
+    setBusy(true);
+    try {
+      setCandidates(await requestFrames(prompt, Number(count), 63, 88));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title="Générer un cadre avec l'IA" onClose={onClose} width={760} footer={<><Button onClick={onClose}>Fermer</Button><Button variant="primary" disabled={busy || !prompt.trim() || !status?.chat.available} onClick={() => void run()} data-testid="ai-frames-run">Générer</Button></>}>
+      <div className="space-y-3">
+        {!status?.chat.available && <Unavailable reason={status?.chat.reason} />}
+        <textarea aria-label="Description du cadre" data-testid="ai-frames-prompt" rows={3} className={textareaCls} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ex. : Crée un cadre manga pastel, sans personnage, avec un contour noir et des ornements japonais. Laisse la zone centrale transparente." />
+        <Row label="Propositions"><SelectField label="Nombre de propositions" testId="ai-frames-count" value={count} options={[{ value: "1", label: "1" }, { value: "2", label: "2" }, { value: "3", label: "3" }]} onChange={setCount} /></Row>
+        <p className="text-[11px] text-[var(--muted)]">Les cadres sont construits en calques vectoriels (formes, tracés, groupes) : chaque partie reste modifiable dans l'éditeur de cadres. Les zones transparentes sont de vraies découpes.</p>
+        <Busy on={busy} label="Conception des cadres…" />
+        <ErrorBox error={error} />
+        {candidates.length > 0 && (
+          <ul className="grid grid-cols-3 gap-3" data-testid="ai-frames-results">
+            {candidates.map((c, i) => (
+              <li key={i} className="space-y-1.5 rounded-md border border-[var(--border)] p-2 text-xs" data-testid="ai-frame-candidate">
+                {c.thumbnail ? <img src={c.thumbnail} alt={c.name} className="checker w-full rounded" /> : <div className="flex aspect-[63/88] items-center justify-center rounded bg-[var(--panel-2)] text-[11px] text-red-300">Proposition invalide</div>}
+                <p className="font-semibold">{c.name}</p>
+                <p className="text-[var(--muted)]">{c.error ? `Refusée par le validateur : ${c.error}` : `${c.description} (${c.layers?.length ?? 0} calques)`}</p>
+                <Button size="sm" variant="primary" disabled={!c.layers} onClick={() => void openFrameCandidate(c, 63, 88).then(onClose)} data-testid="ai-frame-use">Ouvrir dans l'éditeur de cadres</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function AnalyzeDialog({ onClose }: { onClose: () => void }) {
+  const status = useAi((s) => s.status);
+  const hasProject = useEditor((s) => !!s.history);
+  const [file, setFile] = useState<File | null>(null);
+  const [src, setSrc] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file) return setSrc(null);
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const run = async () => {
+    if (!file) return;
+    setError(null);
+    setResult(null);
+    setBusy(true);
+    try {
+      const a = await requestAnalysis(file, note);
+      setResult(a);
+      setPreview(await analysisPreview(a));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const use = async (mode: "new-card" | "new-frame" | "current") => {
+    if (!result) return;
+    await applyAnalysis(result, mode);
+    onClose();
+  };
+  return (
+    <Dialog title="Analyser une carte de référence" onClose={onClose} width={720} footer={<><Button onClick={onClose}>Fermer</Button><Button variant="primary" disabled={busy || !file || !status?.vision.available} onClick={() => void run()} data-testid="ai-analyze-run">Analyser</Button></>}>
+      <div className="space-y-3">
+        {!status?.vision.available && <Unavailable reason={status?.vision.reason} />}
+        <input type="file" accept="image/png,image/jpeg,image/webp" aria-label="Image de référence" data-testid="ai-analyze-file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-xs" />
+        <textarea aria-label="Précisions" rows={2} className={textareaCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Précisions facultatives (ex. : garde surtout la disposition du bas)" />
+        <p className="text-[11px] text-[var(--muted)]">L'IA relève la structure (positions, proportions, couleurs, zones de texte) et la recrée en calques originaux. Les textes, logos et illustrations de la référence ne sont pas copiés.</p>
+        <Busy on={busy} label="Analyse de la structure…" />
+        <ErrorBox error={error} />
+        <div className="flex gap-3">
+          {src && <img src={src} alt="Référence" className="max-h-64 w-40 rounded border border-[var(--border)] object-contain" />}
+          {preview && <img src={preview} alt="Recomposition" className="w-40 rounded border border-[var(--border)]" data-testid="ai-analyze-preview" />}
+          {result && (
+            <div className="min-w-0 flex-1 space-y-2 text-xs" data-testid="ai-analyze-result">
+              <p>{result.summary}</p>
+              <p className="text-[var(--muted)]">{result.elements.length} éléments recréés en calques.</p>
+              <div className="flex gap-1">{result.palette.filter((c) => /^#[0-9a-f]{6}$/i.test(c)).map((c) => <span key={c} title={c} className="h-5 w-5 rounded border border-[var(--border)]" style={{ background: c }} />)}</div>
+              <div className="flex flex-wrap gap-1.5">
+                <Button size="sm" variant="primary" onClick={() => void use("new-card")} data-testid="ai-analyze-new-card">Nouvelle carte</Button>
+                <Button size="sm" onClick={() => void use("new-frame")} data-testid="ai-analyze-new-frame">Nouveau cadre</Button>
+                <Button size="sm" disabled={!hasProject} onClick={() => void use("current")}>Ajouter à la carte actuelle</Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+const TEXT_FIELDS: { key: keyof TextPlan; label: string; multiline?: boolean }[] = [
+  { key: "name", label: "Nom" },
+  { key: "typeLine", label: "Ligne de type" },
+  { key: "rules", label: "Capacités", multiline: true },
+  { key: "flavor", label: "Texte d'ambiance", multiline: true },
+  { key: "stats", label: "Force / endurance" },
+  { key: "loyalty", label: "Loyauté" },
+];
+
+function TextDialog({ onClose }: { onClose: () => void }) {
+  const status = useAi((s) => s.status);
+  const hasProject = useEditor((s) => !!s.history);
+  const [brief, setBrief] = useState("");
+  const [plan, setPlan] = useState<TextPlan | null>(null);
+  const [checked, setChecked] = useState<Set<keyof TextPlan>>(new Set(["name", "typeLine", "rules", "flavor", "stats"]));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const run = async () => {
+    setError(null);
+    setInfo(null);
+    setBusy(true);
+    try {
+      setPlan(await requestTexts(brief));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const apply = () => {
+    if (!plan) return;
+    const r = applyTexts(plan, [...checked]);
+    setInfo(`${r.applied} champ(s) appliqué(s).${r.missing.length ? ` Aucun calque texte pour : ${r.missing.join(", ")} (donnez ce rôle à un calque texte pour l'utiliser).` : ""}`);
+  };
+  return (
+    <Dialog title="Générer le contenu textuel" onClose={onClose} width={640} footer={<><Button onClick={onClose}>Fermer</Button><Button disabled={busy || !brief.trim() || !status?.chat.available} onClick={() => void run()} data-testid="ai-text-run">{plan ? "Nouvelle proposition" : "Proposer"}</Button>{plan && <Button variant="primary" disabled={!hasProject || checked.size === 0} onClick={apply} data-testid="ai-text-apply">Appliquer à la carte</Button>}</>}>
+      <div className="space-y-3">
+        {!status?.chat.available && <Unavailable reason={status?.chat.reason} />}
+        <textarea aria-label="Thème de la carte" data-testid="ai-text-brief" rows={2} className={textareaCls} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="Ex. : un esprit des brumes protecteur, coût 3, plutôt défensif" />
+        <Busy on={busy} label="Rédaction…" />
+        <ErrorBox error={error} />
+        {plan && (
+          <div className="space-y-2" data-testid="ai-text-result">
+            {TEXT_FIELDS.map((f) => (
+              <label key={f.key} className="flex items-start gap-2 text-xs">
+                <input type="checkbox" className="mt-1 accent-[var(--accent)]" checked={checked.has(f.key)} onChange={(e) => setChecked((s) => { const n = new Set(s); if (e.target.checked) n.add(f.key); else n.delete(f.key); return n; })} />
+                <span className="w-28 shrink-0 pt-1 text-[var(--muted)]">{f.label}</span>
+                {f.multiline ? (
+                  <textarea rows={3} className={textareaCls} value={plan[f.key] as string} onChange={(e) => setPlan({ ...plan, [f.key]: e.target.value })} data-testid={`ai-text-${f.key}`} />
+                ) : (
+                  <input className={textareaCls} value={plan[f.key] as string} onChange={(e) => setPlan({ ...plan, [f.key]: e.target.value })} data-testid={`ai-text-${f.key}`} />
+                )}
+              </label>
+            ))}
+            {plan.balanceNotes && <p className="rounded bg-[var(--panel-2)] p-2 text-xs"><span className="font-semibold">Équilibrage : </span>{plan.balanceNotes}</p>}
+            {plan.collectionThemes.length > 0 && <p className="text-xs"><span className="font-semibold">Thèmes de collection : </span>{plan.collectionThemes.join(" · ")}</p>}
+            <p className="text-[11px] text-[var(--muted)]">Vous gardez la décision finale : modifiez les champs et cochez ceux à appliquer.</p>
+          </div>
+        )}
+        {info && <p className="text-xs text-emerald-400" data-testid="ai-text-info">{info}</p>}
+      </div>
+    </Dialog>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function CompareDialog({ onClose }: { onClose: () => void }) {
+  const c = useAi((s) => s.comparison);
+  const [pos, setPos] = useState(50);
+  if (!c) return null;
+  return (
+    <Dialog title={`Avant / après — ${c.label}`} onClose={onClose} width={900} footer={<Button variant="primary" onClick={onClose}>Fermer</Button>}>
+      <div className="grid grid-cols-[1fr_1fr_1fr] gap-3 text-xs" data-testid="ai-compare-dialog">
+        <figure><figcaption className="mb-1 text-[var(--muted)]">Avant</figcaption><img src={c.before} alt="Avant" className="checker w-full rounded border border-[var(--border)]" data-testid="ai-compare-before" /></figure>
+        <figure><figcaption className="mb-1 text-[var(--muted)]">Après</figcaption><img src={c.after} alt="Après" className="checker w-full rounded border border-[var(--border)]" data-testid="ai-compare-after" /></figure>
+        <figure>
+          <figcaption className="mb-1 text-[var(--muted)]">Superposition</figcaption>
+          <div className="checker relative overflow-hidden rounded border border-[var(--border)]">
+            <img src={c.after} alt="" className="block w-full" />
+            <img src={c.before} alt="" className="absolute inset-0 block w-full" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }} />
+            <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-[var(--accent)]" style={{ left: `${pos}%` }} />
+          </div>
+          <input type="range" min={0} max={100} value={pos} onChange={(e) => setPos(Number(e.target.value))} aria-label="Curseur avant / après" className="mt-2 w-full accent-[var(--accent)]" />
+        </figure>
+      </div>
+    </Dialog>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+export function AiDialogs() {
+  const dialog = useAi((s) => s.dialog);
+  const close = () => useAi.getState().openAiDialog(null);
+  useEffect(() => {
+    if (dialog && !useAi.getState().status) void refreshAiStatus();
+  }, [dialog]);
+  let content: ReactNode = null;
+  switch (dialog) {
+    case "create": content = <CreateDialog onClose={close} />; break;
+    case "frames": content = <FramesDialog onClose={close} />; break;
+    case "analyze": content = <AnalyzeDialog onClose={close} />; break;
+    case "text": content = <TextDialog onClose={close} />; break;
+    case "images": content = <AiImagesDialog onClose={close} />; break;
+    case "retouch": content = <AiRetouchDialog onClose={close} />; break;
+    case "compare": content = <CompareDialog onClose={close} />; break;
+  }
+  return content;
+}

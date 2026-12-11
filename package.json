@@ -1,0 +1,53 @@
+{
+  "name": "arcana-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Arcana Studio — éditeur de cartes à collectionner (phases 1 à 5 : éditeur, cadres et modèles, IA, communauté, collections, sauvegarde en ligne)",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "db:migrate": "node db/migrate.mjs",
+    "db:role": "node scripts/set-role.mjs",
+    "db:temp": "node scripts/pg-temp.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "fflate": "^0.8.4",
+    "idb-keyval": "^6.3.0",
+    "immer": "^11.2.14",
+    "jspdf": "^4.2.1",
+    "konva": "^10.14.0",
+    "lucide-react": "^1.90.0",
+    "nanoid": "^6.0.2",
+    "next": "^16.5.1",
+    "nodemailer": "^10.6.6",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-konva": "^19.3.2",
+    "server-only": "^0.0.1",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.63.0",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "fake-indexeddb": "^6.2.9",
+    "pngjs": "^7.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

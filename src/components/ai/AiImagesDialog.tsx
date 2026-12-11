@@ -1,0 +1,112 @@
+"use client";
+import { useState } from "react";
+import { useAi } from "@/store/ai";
+import { errorText, generateImages, insertGeneratedImage } from "@/store/ai-actions";
+import { useEditor } from "@/store/editor";
+import type { GeneratedImage, ImageSize } from "@/lib/ai/protocol";
+import { STYLES } from "@/lib/templates/styles";
+import { Dialog } from "../ui/Dialog";
+import { Button, Row, SelectField, Toggle } from "../ui/primitives";
+import { Busy, ErrorBox, Unavailable, textareaCls } from "./parts";
+
+const FRAMINGS = ["", "Portrait (buste)", "Personnage en pied", "Gros plan", "Plan large", "Paysage panoramique", "Vue de dessus", "Objet isolé", "Motif / texture répétable", "Symbole centré"];
+const SUBJECTS = ["", "Personnage", "Créature", "Animal", "Monstre", "Paysage", "Objet", "Arme fantastique", "Bâtiment", "Symbole original", "Ornement", "Texture", "Arrière-plan"];
+
+function fileToB64(file: File): Promise<{ image: string; mime: "image/png" | "image/jpeg" | "image/webp" }> {
+  return new Promise((resolve, reject) => {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return reject(new Error("Image de référence : PNG, JPEG ou WebP."));
+    if (file.size > 12 * 1024 * 1024) return reject(new Error("Image de référence trop lourde (12 Mo maximum)."));
+    const r = new FileReader();
+    r.onload = () => resolve({ image: String(r.result).split(",")[1]!, mime: file.type as "image/png" });
+    r.onerror = () => reject(new Error("Lecture impossible"));
+    r.readAsDataURL(file);
+  });
+}
+
+export function AiImagesDialog({ onClose }: { onClose: () => void }) {
+  const status = useAi((s) => s.status);
+  const args = useAi((s) => s.dialogArgs);
+  const hasProject = useEditor((s) => !!s.history);
+  const [prompt, setPrompt] = useState(args?.prompt ?? "");
+  const [subject, setSubject] = useState("");
+  const [style, setStyle] = useState("");
+  const [framing, setFraming] = useState("");
+  const [colors, setColors] = useState("");
+  const [size, setSize] = useState<ImageSize>("1024x1536");
+  const [count, setCount] = useState<"1" | "2" | "3" | "4">("2");
+  const [transparent, setTransparent] = useState(false);
+  const [reference, setReference] = useState<File | null>(null);
+  const [results, setResults] = useState<GeneratedImage[]>([]);
+  const [usedPrompt, setUsedPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [inserted, setInserted] = useState<Set<number>>(new Set());
+
+  const run = async () => {
+    setError(null);
+    setResults([]);
+    setInserted(new Set());
+    setBusy(true);
+    try {
+      const ref = reference ? await fileToB64(reference) : null;
+      const full = subject ? `${subject} : ${prompt}` : prompt;
+      const res = await generateImages({ prompt: full, style, framing, colors, size, count: Number(count), transparent, reference: ref });
+      setResults(res.images);
+      setUsedPrompt(res.prompt);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const insert = async (i: number, placement: "art" | "center") => {
+    const img = results[i];
+    if (!img) return;
+    const id = await insertGeneratedImage(img, (prompt.slice(0, 40) || "Illustration IA").trim(), placement);
+    if (id) setInserted((s) => new Set(s).add(i));
+  };
+
+  return (
+    <Dialog title="Générer une illustration" onClose={onClose} width={820} footer={<><Button onClick={onClose}>Fermer</Button><Button variant="primary" disabled={busy || !prompt.trim() || !status?.imageGeneration.available} onClick={() => void run()} data-testid="ai-images-run">Générer</Button></>}>
+      <div className="space-y-3">
+        {!status?.imageGeneration.available && <Unavailable reason={status?.imageGeneration.reason} />}
+        <textarea aria-label="Description de l'image" data-testid="ai-images-prompt" rows={3} className={textareaCls} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ex. : un dragon asiatique enroulé autour d'un cerisier en fleurs" />
+        <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+          <Row label="Sujet"><SelectField label="Sujet" value={subject} options={SUBJECTS.map((s) => ({ value: s, label: s || "Libre" }))} onChange={setSubject} /></Row>
+          <Row label="Style"><SelectField label="Style" testId="ai-images-style" value={style} options={[{ value: "", label: "Libre" }, ...STYLES.map((s) => ({ value: s.name, label: s.name }))]} onChange={setStyle} /></Row>
+          <Row label="Cadrage"><SelectField label="Cadrage" value={framing} options={FRAMINGS.map((s) => ({ value: s, label: s || "Libre" }))} onChange={setFraming} /></Row>
+          <Row label="Couleurs"><input aria-label="Couleurs" className={textareaCls} value={colors} onChange={(e) => setColors(e.target.value)} placeholder="bleu pastel, violet" /></Row>
+          <Row label="Format"><SelectField label="Format" testId="ai-images-size" value={size} options={[{ value: "1024x1536", label: "Portrait 2:3" }, { value: "1024x1024", label: "Carré" }, { value: "1536x1024", label: "Paysage 3:2" }]} onChange={setSize} /></Row>
+          <Row label="Variantes"><SelectField label="Variantes" testId="ai-images-count" value={count} options={["1", "2", "3", "4"].map((v) => ({ value: v as "1", label: v }))} onChange={setCount} /></Row>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <Toggle label="Fond transparent (si le modèle le permet)" checked={transparent} onChange={setTransparent} testId="ai-images-transparent" />
+          <label className="flex items-center gap-2 text-xs">Image de référence <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => setReference(e.target.files?.[0] ?? null)} className="text-xs" /></label>
+        </div>
+        <p className="text-[11px] text-[var(--muted)]">Les images générées sont matricielles : elles s'ajoutent comme calques image indépendants, sans toucher aux textes ni aux formes.</p>
+        <Busy on={busy} label="Génération en cours (cela peut prendre une minute)…" />
+        <ErrorBox error={error} />
+        {results.length > 0 && (
+          <>
+            <ul className="grid grid-cols-4 gap-3" data-testid="ai-images-results">
+              {results.map((img, i) => (
+                <li key={i} className="space-y-1.5" data-testid="ai-image-result">
+                  <img src={`data:${img.mime};base64,${img.data}`} alt={`Variante ${i + 1}`} className="checker w-full rounded border border-[var(--border)]" />
+                  {inserted.has(i) ? (
+                    <p className="text-[11px] text-emerald-400">Ajoutée à la carte</p>
+                  ) : (
+                    <div className="flex flex-col gap-1">
+                      <Button size="sm" variant="primary" disabled={!hasProject} onClick={() => void insert(i, "art")} data-testid="ai-image-insert">Dans la zone d'illustration</Button>
+                      <Button size="sm" disabled={!hasProject} onClick={() => void insert(i, "center")}>Au centre</Button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="text-[11px] text-[var(--muted)]">Prompt envoyé : {usedPrompt}</p>
+          </>
+        )}
+      </div>
+    </Dialog>
+  );
+}

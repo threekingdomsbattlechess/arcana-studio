@@ -1,0 +1,42 @@
+# Arcana Studio avec PostgreSQL.
+#
+# Développement (base seule) :   docker compose up -d postgres
+#   puis DATABASE_URL=postgres://arcana:<POSTGRES_PASSWORD>@localhost:5432/arcana npm run db:migrate
+# Production (application + base) : docker compose up -d --build
+#
+# Les valeurs viennent du fichier .env placé à côté de ce fichier (voir DEPLOIEMENT.md).
+# POSTGRES_PASSWORD est obligatoire : aucun mot de passe n'est fourni par défaut.
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: arcana
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Définissez POSTGRES_PASSWORD dans .env}
+      POSTGRES_DB: arcana
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - arcana-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arcana -d arcana"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://arcana:${POSTGRES_PASSWORD}@postgres:5432/arcana
+    ports:
+      - "${APP_PORT:-3000}:3000"
+
+volumes:
+  arcana-pg:

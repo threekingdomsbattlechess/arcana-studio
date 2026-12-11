@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+:root,
+[data-theme="dark"] {
+  --bg: #101016;
+  --panel: #17171f;
+  --panel-2: #1e1e28;
+  --panel-3: #272733;
+  --border: #2c2c3a;
+  --text: #ececf3;
+  --muted: #9a9ab0;
+  --accent: #8b6cff;
+  --accent-2: #a58dff;
+  /* Texte sombre sur les fonds violets/rouges du thème sombre : contraste ≥ 4,5:1 (WCAG AA) */
+  --accent-contrast: #120d24;
+  --danger: #ff5c6c;
+  --danger-contrast: #1f0409;
+  --success: #3ecf8e;
+  --workspace: #0b0b10;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #f4f4f8;
+  --panel: #ffffff;
+  --panel-2: #f3f3f8;
+  --panel-3: #e8e8f0;
+  --border: #dcdce6;
+  --text: #1b1b26;
+  --muted: #5f5f75;
+  --accent: #6b4dff;
+  --accent-2: #5638e6;
+  --accent-contrast: #ffffff;
+  --danger: #d92d43;
+  --danger-contrast: #ffffff;
+  --success: #0e7a4f;
+  --workspace: #e3e3ea;
+  color-scheme: light;
+}
+
+html,
+body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  overscroll-behavior: none;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[type="number"]::-webkit-inner-spin-button {
+  opacity: 0.4;
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--panel-3) transparent;
+}
+
+/* Damier de transparence pour les aperçus (miniatures, avant/après) */
+.checker {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #d4d4d8 25%, transparent 25%),
+    linear-gradient(-45deg, #d4d4d8 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #d4d4d8 75%),
+    linear-gradient(-45deg, transparent 75%, #d4d4d8 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
