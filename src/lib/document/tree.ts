@@ -103,6 +103,7 @@ export function collectAssetIds(layers: Layer[], out = new Set<Id>()): Set<Id> {
       out.add(l.assetId);
       for (const v of l.versions) out.add(v.assetId);
     }
+    if (l.type === "text" && l.symbols) for (const id of Object.values(l.symbols)) out.add(id);
     if (l.type === "group") collectAssetIds(l.children, out);
   }
   return out;

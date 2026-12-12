@@ -307,3 +307,32 @@ describe("sans texte", () => {
     expect(txt.type !== "group" && zone.type !== "group" && txt.y > zone.y && txt.y < zone.y + zone.height).toBe(true);
   });
 });
+
+describe("jeu d'icônes personnel", () => {
+  const icon = (code: string) => ({ assetId: `icon-${code}`, dataUrl: `data:image/png;base64,${code}`, meta: { id: `icon-${code}`, name: `${code}.png`, mime: "image/png", width: 64, height: 64, bytes: 10 } });
+  it("remplace les pastilles du coût et affiche les icônes dans les règles", () => {
+    const s: WizardState = { ...defaultWizardState(), icons: { enabled: true, set: { W: icon("W"), T: icon("T"), "2": icon("2") } } };
+    s.texts = { ...s.texts, mana: "{2}{W}{U}", rules: "{T} : ajoutez {W}. {Q} reste du texte." };
+    const r = buildWizardCard(s);
+    const all: Layer[] = [];
+    walkLayers(r.card.faces[0]!.layers, (l) => all.push(l));
+    const mana = all.find((l) => l.role === "mana")!;
+    expect(mana.type).toBe("group");
+    const kids = (mana as Extract<Layer, { type: "group" }>).children;
+    expect(kids.filter((k) => k.type === "image").map((k) => (k as Extract<Layer, { type: "image" }>).assetId)).toEqual(["icon-2", "icon-W"]);
+    expect(kids.some((k) => k.type === "ellipse")).toBe(true); // {U} sans icône : pastille d'origine
+    const rules = all.find((l): l is TextLayer => l.type === "text" && l.role === "text")!;
+    expect(rules.symbols).toEqual({ T: "icon-T", W: "icon-W" });
+    expect(Object.keys(r.assetData).sort()).toEqual(["icon-2", "icon-T", "icon-W"]);
+    const p = createProject("Icônes", r.card);
+    p.assets = r.assets;
+    const res = projectSchema.safeParse(p);
+    expect(res.success, res.success ? "" : res.error.message).toBe(true);
+  });
+  it("désactivé : rien ne change", () => {
+    const s: WizardState = { ...defaultWizardState(), icons: { enabled: false, set: { W: icon("W") } } };
+    s.texts = { ...s.texts, rules: "{W}" };
+    const r = buildWizardCard(s);
+    expect(Object.keys(r.assetData)).toEqual([]);
+  });
+});

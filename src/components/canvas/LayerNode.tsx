@@ -8,6 +8,8 @@ import { polygonPoints, scalePathPoints, starPoints } from "./shapes";
 import { fontStyleOf } from "./measure";
 import { useAssetImage } from "./useAssetImage";
 import { useRenderContext } from "./FaceContent";
+import { hasInlineSymbols } from "@/lib/iconset/layout";
+import { richLayout } from "./richText";
 
 /** Permet à un enfant (image chargée tardivement) de demander la remise en cache du groupe isolé parent. */
 const RecacheContext = createContext<(() => void) | null>(null);
@@ -81,6 +83,57 @@ function ImageNode({ layer, src }: { layer: Extract<Layer, { type: "image" }>; s
   );
 }
 
+function SymbolImage({ src, x, y, size }: { src: string | undefined; x: number; y: number; size: number }) {
+  const img = useAssetImage(src);
+  const recache = useContext(RecacheContext);
+  useEffect(() => {
+    if (img) recache?.();
+  }, [img, recache]);
+  if (!img) return null;
+  const nw = img.naturalWidth || img.width || 1;
+  const nh = img.naturalHeight || img.height || 1;
+  const k = Math.min(size / nw, size / nh);
+  return <KImage image={img} x={x + (size - nw * k) / 2} y={y + (size - nh * k) / 2} width={nw * k} height={nh * k} listening={false} perfectDrawEnabled={false} />;
+}
+
+/** Texte contenant des icônes en ligne (« {W} », « {T} »…) : mis en page morceau par morceau. */
+function SymbolTextNode({ layer, assets, hidden }: { layer: Extract<Layer, { type: "text" }>; assets: Record<string, string>; hidden: boolean }) {
+  const { lines, height, symbolSize } = richLayout(layer);
+  const boxH = layer.autoHeight ? height : layer.height;
+  const offY = layer.autoHeight ? 0 : layer.verticalAlign === "middle" ? (layer.height - height) / 2 : layer.verticalAlign === "bottom" ? layer.height - height : 0;
+  const lh = layer.fontSize * layer.lineHeight;
+  const box = { x: 0, y: 0, width: layer.width, height: boxH };
+  return (
+    <Group {...boxCommon({ ...layer, height: boxH })} visible={layer.visible && !hidden}>
+      <Rect width={layer.width} height={boxH} fill="rgba(0,0,0,0)" />
+      {lines.flatMap((ln, i) =>
+        ln.items.map((it, k) =>
+          it.kind === "text" ? (
+            <Text
+              key={`${i}-${k}`}
+              listening={false}
+              text={it.text}
+              x={it.x}
+              y={ln.y + offY}
+              fontFamily={layer.fontFamily}
+              fontSize={layer.fontSize}
+              fontStyle={fontStyleOf(layer)}
+              textDecoration={layer.underline ? "underline" : ""}
+              lineHeight={layer.lineHeight}
+              letterSpacing={layer.letterSpacing}
+              {...fillProps(layer.fill, { ...box, x: -it.x, y: -(ln.y + offY) })}
+              {...strokeProps(layer.stroke)}
+              fillAfterStrokeEnabled
+            />
+          ) : (
+            <SymbolImage key={`${i}-${k}`} src={assets[layer.symbols?.[it.code] ?? ""]} x={it.x} y={ln.y + offY + (lh - symbolSize) / 2} size={symbolSize} />
+          ),
+        ),
+      )}
+    </Group>
+  );
+}
+
 function LayerNodeImpl({ layer, assets, editingTextId }: Props) {
   switch (layer.type) {
     case "group":
@@ -138,6 +191,7 @@ function LayerNodeImpl({ layer, assets, editingTextId }: Props) {
         />
       );
     case "text":
+      if (hasInlineSymbols(layer.text, layer.symbols)) return <SymbolTextNode layer={layer} assets={assets} hidden={editingTextId === layer.id} />;
       return (
         <Text
           {...boxCommon(layer)}

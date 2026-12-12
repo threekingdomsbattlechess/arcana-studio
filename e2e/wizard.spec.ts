@@ -326,3 +326,59 @@ test("pas à pas : cadre classique, effets, nouvelles mises en page, filigrane e
   expect([p2[1]!.widthMm, p2[1]!.heightMm]).toEqual([88, 63]);
   expect(flat(p2[1]!.faces[0]!.layers).find((l) => l.name === "Défense")!.text).toBe("5");
 });
+
+test("pas à pas : jeu d'icônes personnel (coût de mana et symboles dans les règles)", async ({ page }) => {
+  const { PNG } = await import("pngjs");
+  const { zipSync } = await import("fflate");
+  const solidPng = (rgb: [number, number, number]) => {
+    const p = new PNG({ width: 32, height: 32 });
+    for (let i = 0; i < 32 * 32; i++) p.data.set([...rgb, 255], i * 4);
+    return new Uint8Array(PNG.sync.write(p));
+  };
+  const zip = zipSync({ "icones/mana_w.png": solidPng([0, 0, 255]), "icones/tap.png": solidPng([0, 200, 0]), "icones/mystere.png": solidPng([255, 0, 255]) });
+  await page.goto("/");
+  await page.getByTestId("start-wizard").click();
+  await page.getByTestId("wizard-next").click();
+  await page.getByTestId("wizard-icons-toggle").click();
+  await page.getByTestId("wizard-icons-file").setInputFiles({ name: "icones.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
+  await expect(page.getByTestId("wizard-icon-W")).toBeVisible();
+  await expect(page.getByTestId("wizard-icon-T")).toBeVisible();
+  // Fichier au nom inconnu : on indique son symbole
+  const unknown = page.getByTestId("wizard-icons-unknown");
+  await expect(unknown).toContainText("mystere.png");
+  await unknown.getByRole("textbox").fill("2");
+  await unknown.getByRole("button", { name: "Ajouter" }).click();
+  await expect(page.getByTestId("wizard-icon-2")).toBeVisible();
+  await page.getByTestId("wizard-mana").fill("{2}{W}");
+  await page.getByTestId("wizard-rules").fill("{T} : gagnez 1 point de vie.");
+  await page.getByTestId("wizard-finish").click();
+  await expect(page.getByTestId("card-wizard")).toHaveCount(0);
+
+  const { project, assetData } = await readProject(page);
+  const all = flat(project.cards[0]!.faces[0]!.layers);
+  const mana = all.find((l) => l.role === "mana")!;
+  expect((mana.children as AnyLayer[]).filter((l) => l.type === "image")).toHaveLength(2);
+  const rules = all.find((l) => l.type === "text" && l.role === "text")!;
+  expect(rules.text).toBe("{T} : gagnez 1 point de vie.");
+  const tId = (rules.symbols as Record<string, string>).T!;
+  expect(assetData[tId]).toMatch(/^data:image\/png/);
+
+  // Rendu réel : les icônes apparaissent sur l'image exportée
+  const { png } = await exportPng(page);
+  let green = 0, blue = 0;
+  for (let i = 0; i < png.data.length; i += 4) {
+    const [r, g, b] = [png.data[i]!, png.data[i + 1]!, png.data[i + 2]!];
+    if (r < 20 && g > 180 && g < 220 && b < 20) green++;
+    if (r < 20 && g < 20 && b > 235) blue++;
+  }
+  expect(green).toBeGreaterThan(50);
+  expect(blue).toBeGreaterThan(50);
+
+  // Le jeu reste disponible pour la carte suivante
+  await page.getByTestId("btn-wizard").click();
+  await page.getByTestId("wizard-next").click();
+  await page.getByTestId("wizard-icons-toggle").click();
+  await expect(page.getByTestId("wizard-icon-W")).toBeVisible();
+  await page.getByTestId("wizard-icons-clear").click();
+  await expect(page.getByTestId("wizard-icon-W")).toHaveCount(0);
+});

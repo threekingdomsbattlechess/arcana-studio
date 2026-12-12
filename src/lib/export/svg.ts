@@ -11,6 +11,8 @@ import { mmToDoc } from "../geometry/units";
 import { parseHex } from "../color/color";
 import { polygonPoints, scalePathPoints, starPoints } from "@/components/canvas/shapes";
 import { fontStyleOf } from "@/components/canvas/measure";
+import { richLayout } from "@/components/canvas/richText";
+import { hasInlineSymbols } from "../iconset/layout";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const n = (v: number) => String(Math.round(v * 1000) / 1000);
@@ -122,6 +124,25 @@ function leafBody(ctx: Ctx, l: Exclude<Layer, { type: "group" }>): string {
       return `<path d="${d}" ${paintAttr(ctx, l.closed ? l.fill : { kind: "none" }, box)}${strokeAttr(l.stroke)} stroke-linecap="round"/>`;
     }
     case "text": {
+      if (hasInlineSymbols(l.text, l.symbols)) {
+        const r = richLayout(l);
+        const lh = l.fontSize * l.lineHeight;
+        const offY = l.autoHeight ? 0 : l.verticalAlign === "middle" ? (h - r.height) / 2 : l.verticalAlign === "bottom" ? h - r.height : 0;
+        const stroke = l.stroke.enabled ? `${strokeAttr(l.stroke)} paint-order="stroke"` : "";
+        const attrs = `font-family="${esc(l.fontFamily)}" font-size="${n(l.fontSize)}" font-weight="${l.bold ? 700 : 400}" font-style="${l.italic ? "italic" : "normal"}"${l.underline ? ` text-decoration="underline"` : ""}${l.letterSpacing ? ` letter-spacing="${n(l.letterSpacing)}"` : ""} dominant-baseline="middle" ${paintAttr(ctx, l.fill, box)}${stroke} xml:space="preserve"`;
+        const parts: string[] = [];
+        for (const ln of r.lines) {
+          const cy = ln.y + offY + lh / 2;
+          for (const it of ln.items) {
+            if (it.kind === "text") parts.push(`<text x="${n(it.x)}" y="${n(cy)}" ${attrs}>${esc(it.text)}</text>`);
+            else {
+              const src = ctx.assets[l.symbols?.[it.code] ?? ""];
+              if (src) parts.push(`<image href="${esc(src)}" x="${n(it.x)}" y="${n(cy - r.symbolSize / 2)}" width="${n(r.symbolSize)}" height="${n(r.symbolSize)}" preserveAspectRatio="xMidYMid meet"/>`);
+            }
+          }
+        }
+        return `<g>${parts.join("")}</g>`;
+      }
       const lines = textLines(l);
       const lh = l.fontSize * l.lineHeight;
       const total = lines.length * lh;

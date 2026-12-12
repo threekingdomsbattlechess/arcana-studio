@@ -41,6 +41,8 @@ import { errorText, generateImages, refreshAiStatus } from "@/store/ai-actions";
 import { requireLogin, useCommunity } from "@/store/community";
 import { getState } from "@/store/editor";
 import { walkLayers } from "@/lib/document/tree";
+import { IconSetPanel, useIconSetLoader } from "./IconSetPanel";
+import { filesFromZip } from "./zipFiles";
 
 const STEPS = [
   { id: "frame", label: "Cadre" },
@@ -322,22 +324,6 @@ function FrameStep({ state, update }: { state: WizardState; update: (f: (s: Wiza
   );
 }
 
-/** Fichiers images d'une archive ZIP (dossiers ignorés, fichiers cachés et __MACOSX exclus). */
-async function filesFromZip(zip: File): Promise<File[]> {
-  const { unzipSync } = await import("fflate");
-  const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()), {
-    filter: (f) => !f.name.endsWith("/") && !/(^|\/)(__MACOSX|\.)/.test(f.name) && /\.(png|webp|jpe?g|svg)$/i.test(f.name) && f.originalSize <= MAX_IMAGE_BYTES,
-  });
-  const names = Object.keys(entries).sort((a, b) => a.localeCompare(b, "fr", { numeric: true }));
-  if (names.length === 0) throw new Error("L'archive ne contient aucune image PNG, WebP, JPEG ou SVG.");
-  if (names.length > 80) throw new Error("Trop de calques dans l'archive (80 au maximum).");
-  return names.map((n) => {
-    const base = n.split("/").pop()!;
-    const type = guessType(base);
-    return new File([entries[n]!.slice().buffer as ArrayBuffer], base, { type });
-  });
-}
-
 /** Cadre en calques : chaque image recadrée sur son contenu ; fenêtre détectée sur l'empilement. */
 async function layeredFrame(files: File[]) {
   const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true }));
@@ -541,6 +527,7 @@ function TextsStep({ state, update }: { state: WizardState; update: (f: (s: Wiza
       </div>
       <label className="flex items-center gap-2 text-xs"><span className="w-36">Taille du texte des règles</span><Slider label="Taille du texte des règles" min={0.6} max={1.6} step={0.05} value={state.textOptions.rulesScale} onChange={(v) => update((s) => { s.textOptions.rulesScale = v; })} testId="wizard-rules-scale" /><span className="w-10 text-right">{Math.round(state.textOptions.rulesScale * 100)} %</span></label>
       <Toggle label="Masquer les textes de rappel (entre parenthèses)" checked={state.textOptions.hideReminder} onChange={(v) => update((s) => { s.textOptions.hideReminder = v; })} testId="wizard-hide-reminder" />
+      <IconSetPanel state={state} update={update} />
       <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
         <span className="flex items-center gap-1.5 text-xs font-medium"><Sparkles size={13} className="text-[var(--accent)]" /> Proposer les textes avec l'IA</span>
         {status?.chat.available ? (
@@ -864,6 +851,7 @@ function WizardInner() {
   });
   const [step, setStep] = useState(initialFrame ? 1 : 0);
   const [busy, setBusy] = useState(false);
+  useIconSetLoader((icons) => setState((prev) => ({ ...prev, icons })));
   const aiStatus = useAi((s) => s.status);
   useEffect(() => {
     if (!aiStatus) void refreshAiStatus();
