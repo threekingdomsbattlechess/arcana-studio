@@ -387,3 +387,22 @@ describe("réglage de l'illustration", () => {
     expect(z1).toMatchObject({ x: (z0 as Extract<Layer, { type: "rect" }>).x, y: (z0 as Extract<Layer, { type: "rect" }>).y });
   });
 });
+
+describe("bas de carte vide", () => {
+  it("n'écrit rien quand tous les champs sont vidés et la lettre de rareté masquée", () => {
+    const s = defaultWizardState();
+    s.texts = { ...s.texts, signature: "" };
+    s.collector = { ...s.collector, number: "", total: "", setCode: "", language: "", year: "", setName: "", note: "", rarityLetter: false };
+    const all: Layer[] = [];
+    walkLayers(buildWizardCard(s).card.faces[0]!.layers, (l) => all.push(l));
+    const names = all.map((l) => l.name);
+    expect(names).not.toContain("Infos de collection");
+    expect(names).not.toContain("Mention de collection");
+    expect(all.some((l) => l.role === "signature")).toBe(false);
+    // Lettre seule si on la garde
+    s.collector.rarityLetter = true;
+    const again: Layer[] = [];
+    walkLayers(buildWizardCard(s).card.faces[0]!.layers, (l) => again.push(l));
+    expect((again.find((l) => l.name === "Infos de collection") as TextLayer).text).toBe("R");
+  });
+});
