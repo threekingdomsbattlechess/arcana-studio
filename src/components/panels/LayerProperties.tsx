@@ -71,6 +71,7 @@ export const ROLE_LABELS: Record<LayerRole, string> = {
 };
 
 export const FONTS = [
+  "Cinzel", "EB Garamond", "Alegreya Sans",
   "Georgia", "Times New Roman", "Garamond", "Palatino Linotype", "Book Antiqua", "Baskerville", "Arial", "Helvetica", "Verdana",
   "Trebuchet MS", "Tahoma", "Segoe UI", "Gill Sans", "Futura", "Impact", "Courier New", "Copperplate", "Papyrus", "Brush Script MT",
   "serif", "sans-serif", "monospace", "cursive", "fantasy",

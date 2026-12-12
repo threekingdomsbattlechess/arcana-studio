@@ -12,7 +12,12 @@ const nextConfig: NextConfig = {
   // Image Docker autonome (voir Dockerfile, qui définit ARCANA_STANDALONE=1)
   ...(process.env.ARCANA_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders(process.env.NODE_ENV !== "production") }];
+    const dev = process.env.NODE_ENV !== "production";
+    return [
+      { source: "/:path*", headers: securityHeaders(dev) },
+      // Espace « Créer » : la page statique /forge est intégrée (iframe) par le site lui-même. Règle placée en dernier : elle l'emporte.
+      { source: "/forge/:path*", headers: securityHeaders(dev, { frameable: true }) },
+    ];
   },
   // Konva tente de charger le module « canvas » côté serveur : on l'exclut.
   turbopack: {

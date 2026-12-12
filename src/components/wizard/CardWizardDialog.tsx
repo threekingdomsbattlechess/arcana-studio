@@ -42,6 +42,7 @@ import { requireLogin, useCommunity } from "@/store/community";
 import { getState } from "@/store/editor";
 import { walkLayers } from "@/lib/document/tree";
 import { IconSetPanel, useIconSetLoader } from "./IconSetPanel";
+import { TKBC_SYMBOLS, renderTkbcSymbol, tkbcSymbolUrl } from "@/lib/tkbc/symbols";
 import { filesFromZip } from "./zipFiles";
 
 const STEPS = [
@@ -667,6 +668,35 @@ function ArtStep({ state, update }: { state: WizardState; update: (f: (s: Wizard
   );
 }
 
+/** Symboles d'extension de Three Kingdoms Battle Chess, teintés selon la rareté choisie. */
+function TkbcSymbolPicker({ rarity, onPick }: { rarity: (typeof RARITIES)[number]; onPick: (img: WizardImage) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  return (
+    <div>
+      <span className="text-xs font-medium">Three Kingdoms Battle Chess</span>
+      <p className="text-[11px] text-[var(--muted)]">Teinte de la rareté choisie ci-dessus (rechoisis le symbole si tu changes la rareté).</p>
+      <div className="mt-1 grid grid-cols-5 gap-1">
+        {TKBC_SYMBOLS.map((t) => (
+          <button key={t.id} type="button" title={t.label} data-testid={`wizard-tkbc-${t.id}`} disabled={!!busy}
+            onClick={async () => {
+              setBusy(t.id);
+              try {
+                const url = await renderTkbcSymbol(t.id, rarity);
+                onPick(await wizardImageFromDataUrl(url, `TKBC ${t.label}`));
+              } finally {
+                setBusy(null);
+              }
+            }}
+            className="flex flex-col items-center gap-0.5 rounded-md border border-[var(--border)] p-1 text-[10px] hover:border-[var(--accent)] hover:bg-[var(--panel-2)] disabled:opacity-50">
+            <span aria-hidden className="size-7 bg-gradient-to-br from-[#f8e39a] to-[#8a6a1f]" style={{ WebkitMask: `url(${tkbcSymbolUrl(t.id)}) center/contain no-repeat`, mask: `url(${tkbcSymbolUrl(t.id)}) center/contain no-repeat` }} />
+            <span className="w-full truncate text-center">{busy === t.id ? "…" : t.label}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Étape 4 : symbole d'extension                                        */
 /* ------------------------------------------------------------------ */
@@ -701,6 +731,7 @@ function SymbolStep({ state, update }: { state: WizardState; update: (f: (s: Wiz
         <>
           <ImagePicker label="Importer un symbole" testId="wizard-symbol-file" onImage={(img) => update((st) => { st.symbol.image = img; })} />
           {s.image && <p className="text-xs">Symbole : {s.image.meta.name}</p>}
+          <TkbcSymbolPicker rarity={state.collector.rarity} onPick={(img) => update((st) => { st.symbol.image = img; })} />
         </>
       )}
       {s.mode !== "none" && (

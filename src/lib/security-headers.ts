@@ -3,7 +3,7 @@
  * La CSP autorise les scripts en ligne générés par Next.js ('unsafe-inline') : sans nonce, c'est nécessaire
  * au rendu statique. Toutes les autres sources sont limitées à l'application elle-même.
  */
-export function securityHeaders(dev: boolean): { key: string; value: string }[] {
+export function securityHeaders(dev: boolean, opts: { frameable?: boolean } = {}): { key: string; value: string }[] {
   const csp = [
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
@@ -16,12 +16,13 @@ export function securityHeaders(dev: boolean): { key: string; value: string }[] 
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    "frame-ancestors 'none'",
+    // La page de création rapide (/forge) s'affiche dans l'espace « Créer », uniquement depuis le site lui-même
+    opts.frameable ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
   ].join("; ");
   return [
     { key: "Content-Security-Policy", value: csp },
     { key: "X-Content-Type-Options", value: "nosniff" },
-    { key: "X-Frame-Options", value: "DENY" },
+    { key: "X-Frame-Options", value: opts.frameable ? "SAMEORIGIN" : "DENY" },
     // Le lien de réinitialisation du mot de passe ne doit jamais fuiter dans l'en-tête Referer
     { key: "Referrer-Policy", value: "no-referrer" },
     { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },

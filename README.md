@@ -200,6 +200,23 @@ statut validé définitif même si un votant veut retirer son vote, retrait de p
 retrait d'une proposition par son créateur, modération automatique, protection anti-CSRF, refus des requêtes non connectées,
 communauté signalée « non configurée » sans base de données.
 
+## Trois espaces : Accueil, Créer, Atelier
+
+La barre du haut passe d'un espace à l'autre (l'iframe de « Créer » reste chargée : la carte en cours n'est pas perdue).
+
+- **Accueil** : tableau de bord. Les deux espaces, les cartes rapides récentes, les points de départ de l'Atelier et les projets récents.
+- **Créer** (création rapide, ancienne « Forge de cartes ») : page statique `public/forge/index.html`, affichée dans une iframe de même origine.
+  - Rendu canvas en direct, 10 mises en page, double face, mana hybride et phyrexian.
+  - 1000 modèles de cadres classés (8 catégories × 10 familles de couleurs), 100 motifs, 100 dégradés, 100 formes de barres, bibliothèque de cadres (export/import .json).
+  - Cadres dessinés par l'IA : route `POST /api/ai/forge-frame` (même fournisseur, même code d'accès et même limite de débit que les autres routes IA).
+  - Symboles d'extension de Three Kingdoms Battle Chess (25 rôles, `public/forge/sets/tkbc`, teintés selon la rareté), aussi proposés dans l'assistant pas à pas de l'Atelier (mode « Mon image »).
+  - Collection et cadres gardés dans ce navigateur (IndexedDB `arcana-forge`). Export PNG 300/600/1200 ppp, planche PDF (jsPDF local, `public/forge/vendor`).
+  - « Ouvrir dans l'Atelier » : la carte devient un projet à calques (illustration, cadre, titre, coût de mana, ligne de type, règles avec icônes, ambiance, force/endurance). Conversion : `src/lib/forge/toProject.ts`.
+- **Atelier** : l'éditeur à calques complet (inchangé). Ouvrir ou créer un projet y mène directement ; « Retour au menu » ramène à l'Accueil.
+
+Polices de « Créer » : Cinzel, EB Garamond, Alegreya Sans (licence OFL, `public/forge/fonts`), aussi disponibles dans l'Atelier.
+La page `/forge` reçoit `frame-ancestors 'self'` et `X-Frame-Options: SAMEORIGIN` (voir `next.config.ts`) ; tout le reste du site garde `DENY`.
+
 ## Créateur de carte pas à pas
 
 Accueil « Créer une carte pas à pas », bouton de la barre principale, « Pas à pas » sur un cadre de la bibliothèque ou « Créer pas à pas » sur un cadre communautaire validé. Cinq étapes, avec un aperçu réel (moteur de rendu de l'éditeur) :

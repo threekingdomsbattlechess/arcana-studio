@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useEditor } from "@/store/editor";
+import { useEffect, useRef, useState } from "react";
+import { selectProject, useEditor } from "@/store/editor";
 import { useSettings } from "@/store/settings";
 import { useAutosave } from "@/store/persistence";
 import { TopBar } from "./TopBar";
@@ -19,6 +19,8 @@ import { CardWizardDialog } from "./wizard/CardWizardDialog";
 import { CardsPanel } from "./collection/CardsPanel";
 import { useShortcuts } from "./useShortcuts";
 import { cx } from "./ui/primitives";
+import { useSpace } from "@/store/space";
+import { CreateSpace } from "./spaces/CreateSpace";
 
 function LeftPanel() {
   const [tab, setTab] = useState<"layers" | "cards" | "history">("layers");
@@ -45,7 +47,17 @@ export function App() {
   const [hydrated, setHydrated] = useState(false);
   useAutosave();
   useShortcuts();
+  const space = useSpace((s) => s.space);
+  const createMounted = useSpace((s) => s.createMounted);
   useEffect(() => setHydrated(true), []);
+  // Ouvrir un projet mène à l'Atelier ; le fermer (« Retour au menu ») ramène au tableau de bord
+  const projectId = useEditor((s) => selectProject(s)?.id ?? null);
+  const prevProject = useRef(projectId);
+  useEffect(() => {
+    if (projectId && projectId !== prevProject.current) useSpace.getState().go("atelier");
+    if (!projectId && prevProject.current) useSpace.getState().go("home");
+    prevProject.current = projectId;
+  }, [projectId]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
@@ -53,7 +65,8 @@ export function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden">
       <TopBar />
-      {hasProject ? (
+      {createMounted && <CreateSpace active={space === "create"} />}
+      {space === "atelier" && hasProject ? (
         <div className="flex min-h-0 flex-1">
           <ToolPanel />
           {showLeft && <LeftPanel />}
@@ -61,9 +74,11 @@ export function App() {
           {showRight && <PropertiesPanel />}
           {showAi && <AiPanel />}
         </div>
-      ) : (
-        <StartScreen />
-      )}
+      ) : space === "atelier" ? (
+        <StartScreen variant="atelier" />
+      ) : space === "home" ? (
+        <StartScreen variant="home" />
+      ) : null}
       <Dialogs />
       <AiDialogs />
       <CardWizardDialog />

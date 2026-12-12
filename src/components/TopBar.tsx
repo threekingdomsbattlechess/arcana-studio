@@ -3,8 +3,9 @@ import { useRef } from "react";
 import { Cloud,
   FilePlus2, FolderOpen, Save, SaveAll, Upload, Download, Undo2, Redo2, LayoutTemplate, Library, Users, Sparkles, Settings, UserCircle,
   Sun, Moon, Maximize2, Keyboard, History, FileJson, House,
-  ListOrdered,
+  ListOrdered, LayoutDashboard, WandSparkles, Layers,
 } from "lucide-react";
+import { useSpace, type Space } from "@/store/space";
 import { openWizard } from "@/store/wizard";
 import { getState, useEditor, useProject } from "@/store/editor";
 import { useSettings } from "@/store/settings";
@@ -34,11 +35,28 @@ export function TopBar() {
   const importRef = useRef<HTMLInputElement>(null);
   const st = STATUS[saveStatus]!;
   const me = useCommunity((s) => s.me);
+  const space = useSpace((s) => s.space);
+  const go = useSpace((s) => s.go);
+  const tools = space !== "create";
+  const tabs: { id: Space; label: string; icon: typeof House }[] = [
+    { id: "home", label: "Accueil", icon: LayoutDashboard },
+    { id: "create", label: "Créer", icon: WandSparkles },
+    { id: "atelier", label: "Atelier", icon: Layers },
+  ];
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-1 border-b border-[var(--border)] bg-[var(--panel)] px-2" role="toolbar" aria-label="Barre principale">
-      <span className="mr-2 bg-gradient-to-r from-[#a58dff] to-[#ff7ac6] bg-clip-text text-sm font-bold tracking-wide text-transparent">ARCANA STUDIO</span>
-      {project && (
+      <button type="button" onClick={() => go("home")} className="mr-2 bg-gradient-to-r from-[#a58dff] to-[#ff7ac6] bg-clip-text text-sm font-bold tracking-wide text-transparent" title="Tableau de bord">ARCANA STUDIO</button>
+      <nav aria-label="Espaces" className="mr-2 flex items-center gap-0.5 rounded-lg bg-[var(--panel-2)] p-0.5">
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button key={id} type="button" aria-current={space === id ? "page" : undefined} data-testid={`nav-${id}`} onClick={() => go(id)}
+            className={cx("flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition", space === id ? "bg-[var(--panel)] text-[var(--text)] shadow-sm ring-1 ring-[var(--border)]" : "text-[var(--muted)] hover:text-[var(--text)]")}>
+            <Icon size={14} className={space === id ? "text-[var(--accent)]" : ""} />{label}
+          </button>
+        ))}
+      </nav>
+      {tools && (<>
+      {project && space === "atelier" && (
         <button type="button" onClick={() => void backToMenu()} data-testid="btn-home" title="Enregistre le projet puis revient à l'écran d'accueil" className="mr-1 flex h-7 items-center gap-1 rounded border border-[var(--border)] px-2 text-xs hover:bg-[var(--panel-3)]">
           <House size={14} /> Retour au menu
         </button>
@@ -67,8 +85,10 @@ export function TopBar() {
       <IconButton label="Rétablir" shortcut="Ctrl+Maj+Z" disabled={!history || !canRedo(history)} onClick={() => getState().redo()} data-testid="btn-redo"><Redo2 size={16} /></IconButton>
       <IconButton label="Versions enregistrées" disabled={!project} onClick={() => openDialog("versions")}><History size={16} /></IconButton>
 
+      </>)}
+
       <div className="mx-3 flex min-w-0 flex-1 items-center justify-center gap-2">
-        {project && (
+        {project && space === "atelier" && (
           <>
             <input
               aria-label="Nom du projet"
@@ -84,11 +104,14 @@ export function TopBar() {
         )}
       </div>
 
+      {space === "create" && <span className="mr-2 hidden text-[11px] text-[var(--muted)] lg:inline">Création rapide · la collection reste dans ce navigateur</span>}
+      {tools && (<>
       <IconButton label="Modèles" onClick={() => openDialog("templates")} data-testid="btn-templates"><LayoutTemplate size={16} /></IconButton>
       <IconButton label="Ma bibliothèque" onClick={() => openDialog("library")} data-testid="btn-library"><Library size={16} /></IconButton>
       <IconButton label="Cadres de la communauté" onClick={() => openCommunity()} data-testid="btn-community"><Users size={16} /></IconButton>
       <IconButton label="Projets en ligne (enregistrer, ouvrir, révisions)" disabled={!project} onClick={() => openCloud()} data-testid="btn-cloud"><Cloud size={16} /></IconButton>
       <IconButton label="Assistant IA" active={showAi} disabled={!project} onClick={() => setSettings({ showAiPanel: !showAi })} data-testid="btn-ai"><Sparkles size={16} /></IconButton>
+      </>)}
       <span className="mx-1 h-5 w-px bg-[var(--border)]" />
       <IconButton label={theme === "dark" ? "Thème clair" : "Thème sombre"} onClick={() => setSettings({ theme: theme === "dark" ? "light" : "dark" })}>{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</IconButton>
       <IconButton label="Plein écran" shortcut="F11" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => undefined)}><Maximize2 size={16} /></IconButton>
