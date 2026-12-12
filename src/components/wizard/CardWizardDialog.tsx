@@ -10,7 +10,10 @@ import { Dialog } from "../ui/Dialog";
 import { Button, Slider, Toggle, cx } from "../ui/primitives";
 import { faceThumbnail } from "../canvas/offscreen";
 import { CARD_TYPES } from "@/lib/templates/cardTypes";
-import { STYLES } from "@/lib/templates/styles";
+import { FRAME_BORDERS, FRAME_COLORS, FRAME_ERAS, STYLES, classicStyleId, type FrameBorder, type FrameColor, type FrameEra } from "@/lib/templates/styles";
+import { FRAME_EFFECTS, type FrameEffect } from "@/lib/templates/effects";
+import { SHAPES } from "@/lib/shapes/catalog";
+import { shapeSvg } from "@/lib/shapes/instantiate";
 import { ACCEPT_ATTR, MAX_IMAGE_BYTES, guessType, loadImage } from "@/lib/assets/import";
 import { parseItemFile } from "@/lib/library/types";
 import { findTransparentWindow, framePayloadFromImage, framePayloadFromLayers, guessLayerRole, type ImportedLayer } from "@/lib/wizard/importFrame";
@@ -44,6 +47,7 @@ const STEPS = [
   { id: "texts", label: "Zones de texte" },
   { id: "art", label: "Illustration" },
   { id: "symbol", label: "Symbole d'extension" },
+  { id: "watermark", label: "Filigrane" },
   { id: "collector", label: "Collectionneur" },
 ] as const;
 
@@ -115,6 +119,95 @@ function Preview({ state }: { state: WizardState }) {
 /* Étape 1 : cadre                                                      */
 /* ------------------------------------------------------------------ */
 
+const COLOR_KEYS = Object.keys(FRAME_COLORS) as FrameColor[];
+
+/** Apparence d'un modèle : cadre classique (couleurs, bordure, époque) ou style original ; effets ; marge d'impression. */
+function TemplateLook({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
+  const fr = state.frame.kind === "template" ? state.frame : null;
+  const styleId = fr?.styleId ?? "";
+  const classic = styleId.startsWith("classic:");
+  const [, colors = "W", border = "black", era = "modern"] = classic ? styleId.split(":") : ["", "W", "black", "modern"];
+  const setTpl = (patch: Partial<{ styleId: string; effects: FrameEffect[]; printMargin: boolean }>) => update((s) => {
+    const cur = s.frame.kind === "template" ? s.frame : { kind: "template" as const, typeId: "creature", styleId: classicStyleId("W", "black", "modern") };
+    s.frame = { ...cur, ...patch };
+  });
+  const setClassic = (c: string, b: string, e: string) => setTpl({ styleId: classicStyleId(c, b as FrameBorder, e as FrameEra) });
+  const toggleColor = (k: FrameColor) => {
+    const mono = ["A", "L", "C", "M"].includes(k);
+    let next = colors.split("").filter((x) => x in FRAME_COLORS);
+    if (mono) next = next.length === 1 && next[0] === k ? ["W"] : [k];
+    else {
+      next = next.filter((x) => !["A", "L", "C", "M"].includes(x));
+      next = next.includes(k) ? next.filter((x) => x !== k) : [...next, k];
+      if (next.length === 0) next = [k];
+    }
+    setClassic(next.join(""), border, era);
+  };
+  const effects = fr?.effects ?? [];
+  const sw = (p: (typeof STYLES)[number]["outer"]) => (p.kind === "solid" ? p.color : p.kind === "none" ? "transparent" : p.stops[0]!.color);
+  return (
+    <div className="space-y-3">
+      <Tabs value={classic ? "classic" : "styles"} testId="wizard-look" onChange={(v) => setTpl({ styleId: v === "classic" ? classicStyleId("W", "black", "modern") : "fantasy" })} options={[{ value: "classic", label: "Cadre classique (couleurs)" }, { value: "styles", label: "Styles originaux" }]} />
+      {classic ? (
+        <div className="space-y-2">
+          <div>
+            <span className="text-xs font-medium">Couleur du cadre</span>
+            <p className="text-[11px] text-[var(--muted)]">Une couleur, deux pour un cadre hybride, trois et plus pour l'or. Artefact, terrain, incolore et or sont exclusifs.</p>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {COLOR_KEYS.map((k) => {
+                const on = colors.split("").includes(k);
+                return (
+                  <button key={k} type="button" aria-pressed={on} data-testid={`wizard-color-${k}`} onClick={() => toggleColor(k)} className={cx("flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs", on ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)] hover:bg-[var(--panel-2)]")}>
+                    <span className="h-3.5 w-3.5 rounded-full border border-black/40" style={{ background: `linear-gradient(90deg, ${FRAME_COLORS[k].light}, ${FRAME_COLORS[k].dark})` }} />
+                    {FRAME_COLORS[k].name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Bordure">
+              <select className={input} data-testid="wizard-border" value={border} onChange={(e) => setClassic(colors, e.target.value, era)}>
+                {Object.entries(FRAME_BORDERS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </Field>
+            <Field label="Époque du cadre">
+              <select className={input} data-testid="wizard-era" value={era} onChange={(e) => setClassic(colors, border, e.target.value)}>
+                {Object.entries(FRAME_ERAS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </Field>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {STYLES.map((st) => {
+            const active = styleId === st.id;
+            return (
+              <button key={st.id} type="button" data-testid={`wizard-style-${st.id}`} aria-pressed={active} onClick={() => setTpl({ styleId: st.id })} className={cx("flex items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs", active ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)] hover:bg-[var(--panel-2)]")}>
+                <span className="flex shrink-0 overflow-hidden rounded border border-[var(--border)]">
+                  <span className="h-5 w-2.5" style={{ background: sw(st.outer) }} />
+                  <span className="h-5 w-2.5" style={{ background: sw(st.frame) }} />
+                  <span className="h-5 w-2.5" style={{ background: st.accent }} />
+                </span>
+                {st.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div>
+        <span className="text-xs font-medium">Effets du cadre</span>
+        <div className="mt-1 grid grid-cols-2 gap-1 sm:grid-cols-3">
+          {(Object.keys(FRAME_EFFECTS) as FrameEffect[]).map((e) => (
+            <Toggle key={e} label={FRAME_EFFECTS[e]} checked={effects.includes(e)} testId={`wizard-effect-${e}`} onChange={(on) => setTpl({ effects: on ? [...effects, e] : effects.filter((x) => x !== e) })} />
+          ))}
+        </div>
+      </div>
+      <Toggle label="Marge d'impression de 1/8 de pouce (fond perdu de 3,175 mm)" checked={fr?.printMargin ?? false} onChange={(v) => setTpl({ printMargin: v })} testId="wizard-print-margin" />
+    </div>
+  );
+}
+
 function FrameStep({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
   const [source, setSource] = useState<"template" | "library" | "community" | "import">(state.frame.kind === "frame" ? state.frame.origin : "template");
   const communityConfigured = useCommunity((s) => s.status?.configured ?? false);
@@ -162,32 +255,14 @@ function FrameStep({ state, update }: { state: WizardState; update: (f: (s: Wiza
             <select className={input} data-testid="wizard-type" value={fr.kind === "template" ? fr.typeId : "creature"} onChange={(e) => {
               const typeId = e.target.value;
               update((s) => {
-                s.frame = { kind: "template", typeId, styleId: s.frame.kind === "template" ? s.frame.styleId : "fantasy" };
+                s.frame = s.frame.kind === "template" ? { ...s.frame, typeId } : { kind: "template", typeId, styleId: classicStyleId("W", "black", "modern") };
                 s.texts = textsForType(typeId, s.texts);
               });
             }}>
               {CARD_TYPES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </Field>
-          <div>
-            <span className="text-xs font-medium">Style</span>
-            <div className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-              {STYLES.map((s) => {
-                const active = fr.kind === "template" && fr.styleId === s.id;
-                const sw = (p: typeof s.outer) => (p.kind === "solid" ? p.color : p.kind === "none" ? "transparent" : p.stops[0]!.color);
-                return (
-                  <button key={s.id} type="button" data-testid={`wizard-style-${s.id}`} aria-pressed={active} onClick={() => update((st) => { st.frame = { kind: "template", typeId: st.frame.kind === "template" ? st.frame.typeId : "creature", styleId: s.id }; })} className={cx("flex items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs", active ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)] hover:bg-[var(--panel-2)]")}>
-                    <span className="flex shrink-0 overflow-hidden rounded border border-[var(--border)]">
-                      <span className="h-5 w-2.5" style={{ background: sw(s.outer) }} />
-                      <span className="h-5 w-2.5" style={{ background: sw(s.frame) }} />
-                      <span className="h-5 w-2.5" style={{ background: s.accent }} />
-                    </span>
-                    {s.name}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <TemplateLook state={state} update={update} />
         </div>
       )}
       {source === "library" && (
@@ -460,6 +535,12 @@ function TextsStep({ state, update }: { state: WizardState; update: (f: (s: Wiza
         <Field label={isPlaneswalker ? "Loyauté" : "Force / Endurance"} hint="Vide = pas de statistiques."><input className={input} data-testid="wizard-stats" value={t.stats} onChange={set("stats")} maxLength={12} /></Field>
         <Field label="Signature" hint="Crédit de l'illustration."><input className={input} data-testid="wizard-signature" value={t.signature} onChange={set("signature")} maxLength={120} /></Field>
       </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Surnom (facultatif)" hint="Remplace le titre ; le vrai nom s'affiche en petit sur l'illustration."><input className={input} data-testid="wizard-nickname" value={t.nickname} onChange={set("nickname")} maxLength={120} /></Field>
+        <Field label="Tampon de date (facultatif)" hint="Ex. « 12 déc. 2026 », en bas de l'illustration."><input className={input} data-testid="wizard-date" value={t.dateStamp} onChange={set("dateStamp")} maxLength={40} /></Field>
+      </div>
+      <label className="flex items-center gap-2 text-xs"><span className="w-36">Taille du texte des règles</span><Slider label="Taille du texte des règles" min={0.6} max={1.6} step={0.05} value={state.textOptions.rulesScale} onChange={(v) => update((s) => { s.textOptions.rulesScale = v; })} testId="wizard-rules-scale" /><span className="w-10 text-right">{Math.round(state.textOptions.rulesScale * 100)} %</span></label>
+      <Toggle label="Masquer les textes de rappel (entre parenthèses)" checked={state.textOptions.hideReminder} onChange={(v) => update((s) => { s.textOptions.hideReminder = v; })} testId="wizard-hide-reminder" />
       <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
         <span className="flex items-center gap-1.5 text-xs font-medium"><Sparkles size={13} className="text-[var(--accent)]" /> Proposer les textes avec l'IA</span>
         {status?.chat.available ? (
@@ -532,7 +613,21 @@ function ArtStep({ state, update }: { state: WizardState; update: (f: (s: Wizard
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const a = state.art;
-  const setImage = (image: WizardImage | null) => update((s) => { s.art = { image, zoom: 1, offsetX: 0, offsetY: 0 }; });
+  const setImage = (image: WizardImage | null) => update((s) => { s.art = { image, zoom: 1, offsetX: 0, offsetY: 0, rotation: 0, grayscale: false, original: null }; });
+  const setGray = async (on: boolean) => {
+    if (!a.image) return;
+    if (!on) return update((s) => { if (s.art.original) s.art.image = s.art.original; s.art.grayscale = false; s.art.original = null; });
+    const el = await loadImage(a.image.dataUrl);
+    const c = document.createElement("canvas");
+    c.width = a.image.meta.width;
+    c.height = a.image.meta.height;
+    const ctx = c.getContext("2d")!;
+    ctx.filter = "grayscale(1)";
+    ctx.drawImage(el, 0, 0, c.width, c.height);
+    const gray = await wizardImageFromDataUrl(c.toDataURL("image/png"), `${a.image.meta.name} (noir et blanc)`);
+    const original = a.image;
+    update((s) => { s.art.original = original; s.art.image = gray; s.art.grayscale = true; });
+  };
   const generate = async () => {
     setBusy(true);
     setError(null);
@@ -573,6 +668,8 @@ function ArtStep({ state, update }: { state: WizardState; update: (f: (s: Wizard
           <label className="flex items-center gap-2 text-xs"><span className="w-20">Zoom</span><Slider label="Zoom" min={1} max={4} step={0.05} value={a.zoom} onChange={(v) => update((s) => { s.art.zoom = v; })} testId="wizard-art-zoom" /><span className="w-10 text-right">{Math.round(a.zoom * 100)} %</span></label>
           <label className="flex items-center gap-2 text-xs"><span className="w-20">Horizontal</span><Slider label="Décalage horizontal" min={-1} max={1} step={0.02} value={a.offsetX} onChange={(v) => update((s) => { s.art.offsetX = v; })} testId="wizard-art-x" /></label>
           <label className="flex items-center gap-2 text-xs"><span className="w-20">Vertical</span><Slider label="Décalage vertical" min={-1} max={1} step={0.02} value={a.offsetY} onChange={(v) => update((s) => { s.art.offsetY = v; })} testId="wizard-art-y" /></label>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Rotation</span><Slider label="Rotation de l'illustration" min={-180} max={180} step={1} value={a.rotation} onChange={(v) => update((s) => { s.art.rotation = v; })} testId="wizard-art-rotation" /><span className="w-10 text-right">{Math.round(a.rotation)}°</span></label>
+          <Toggle label="Noir et blanc" checked={a.grayscale} onChange={(v) => void setGray(v)} testId="wizard-art-gray" />
           <p className="text-[11px] text-[var(--muted)]">Avec un zoom à 100 %, le décalage déplace l'image seulement dans le sens où elle dépasse de la fenêtre.</p>
         </div>
       )}
@@ -620,19 +717,90 @@ function SymbolStep({ state, update }: { state: WizardState; update: (f: (s: Wiz
         </>
       )}
       {s.mode !== "none" && (
-        <label className="flex items-center gap-2 text-xs"><span className="w-20">Taille</span><Slider label="Taille du symbole" min={0.5} max={1.6} step={0.05} value={s.scale} onChange={(v) => update((st) => { st.symbol.scale = v; })} testId="wizard-symbol-scale" /><span className="w-10 text-right">{Math.round(s.scale * 100)} %</span></label>
+        <>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Taille</span><Slider label="Taille du symbole" min={0.5} max={1.6} step={0.05} value={s.scale} onChange={(v) => update((st) => { st.symbol.scale = v; })} testId="wizard-symbol-scale" /><span className="w-10 text-right">{Math.round(s.scale * 100)} %</span></label>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Horizontal</span><Slider label="Position horizontale du symbole" min={-3} max={1} step={0.05} value={s.offsetX} onChange={(v) => update((st) => { st.symbol.offsetX = v; })} testId="wizard-symbol-x" /></label>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Vertical</span><Slider label="Position verticale du symbole" min={-1} max={1} step={0.05} value={s.offsetY} onChange={(v) => update((st) => { st.symbol.offsetY = v; })} testId="wizard-symbol-y" /></label>
+        </>
       )}
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* Étape 5 : collectionneur                                             */
+/* Étape 5 : filigrane                                                  */
+/* ------------------------------------------------------------------ */
+
+const WM_PRESETS: { label: string; left: string; right: string }[] = [
+  { label: "Noir", left: "#000000", right: "#000000" },
+  { label: "Blanc", left: "#FFFFFF", right: "#FFFFFF" },
+  { label: "Or", left: "#B8962E", right: "#B8962E" },
+  { label: "Bleu", left: "#2B5F92", right: "#2B5F92" },
+  { label: "Rouge", left: "#9C3A25", right: "#9C3A25" },
+  { label: "Vert", left: "#2F5E37", right: "#2F5E37" },
+  { label: "Bleu / Rouge", left: "#2B5F92", right: "#9C3A25" },
+  { label: "Blanc / Noir", left: "#FFFFFF", right: "#000000" },
+  { label: "Vert / Or", left: "#2F5E37", right: "#B8962E" },
+];
+
+function WatermarkStep({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
+  const w = state.watermark;
+  const [q, setQ] = useState("");
+  const shapes = useMemo(() => {
+    const n = q.trim().toLowerCase();
+    return SHAPES.filter((d) => ["symbol", "rosette", "star", "badge", "polygon"].includes(d.category) && (!n || d.name.toLowerCase().includes(n) || d.tags.some((t) => t.includes(n)))).slice(0, 120);
+  }, [q]);
+  const set = (f: (x: WizardState["watermark"]) => void) => update((s) => f(s.watermark));
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-[var(--muted)]">Le filigrane est un motif pâle au centre de l'encadré des règles, sous le texte.</p>
+      <Tabs value={w.mode} testId="wizard-wm-mode" onChange={(m) => set((x) => { x.mode = m; if (m === "shape" && !x.shapeId) x.shapeId = shapes[0]?.id ?? ""; })} options={[{ value: "none", label: "Aucun" }, { value: "shape", label: "Forme" }, { value: "letters", label: "Lettres" }, { value: "image", label: "Mon image" }]} />
+      {w.mode === "shape" && (
+        <div className="space-y-1.5">
+          <input className={input} placeholder="Rechercher une forme (flamme, soleil, crâne, arbre…)" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher une forme de filigrane" data-testid="wizard-wm-search" />
+          <div className="grid max-h-48 grid-cols-6 gap-1 overflow-y-auto sm:grid-cols-8">
+            {shapes.map((d) => (
+              <button key={d.id} type="button" title={d.name} aria-pressed={w.shapeId === d.id} data-testid="wizard-wm-shape" onClick={() => set((x) => { x.shapeId = d.id; })} className={cx("flex h-12 items-center justify-center rounded border bg-white/90 p-1 [&>svg]:max-h-10 [&>svg]:max-w-full", w.shapeId === d.id ? "border-[var(--accent)] ring-2 ring-[var(--accent)]" : "border-[var(--border)]")} dangerouslySetInnerHTML={{ __html: shapeSvg(d, 40, { main: "#333333", accent: "#777777", dark: "#111111", light: "#DDDDDD" }) }} />
+            ))}
+          </div>
+        </div>
+      )}
+      {w.mode === "letters" && (
+        <Field label="Lettres (1 à 4)"><input className={input} maxLength={4} value={w.letters} onChange={(e) => { const v = e.target.value; set((x) => { x.letters = v; }); }} data-testid="wizard-wm-letters" /></Field>
+      )}
+      {w.mode === "image" && <ImagePicker label="Importer un filigrane" testId="wizard-wm-file" onImage={(img) => set((x) => { x.image = img; })} />}
+      {w.mode !== "none" && (
+        <>
+          <div>
+            <span className="text-xs font-medium">Couleur (gauche / droite)</span>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {WM_PRESETS.map((p) => (
+                <button key={p.label} type="button" data-testid={`wizard-wm-color-${p.label}`} aria-pressed={w.colorLeft === p.left && w.colorRight === p.right} onClick={() => set((x) => { x.colorLeft = p.left; x.colorRight = p.right; })} className={cx("flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs", w.colorLeft === p.left && w.colorRight === p.right ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)]")}>
+                  <span className="h-3.5 w-3.5 rounded-full border border-black/40" style={{ background: `linear-gradient(90deg, ${p.left} 50%, ${p.right} 50%)` }} />
+                  {p.label}
+                </button>
+              ))}
+              <label className="flex items-center gap-1 text-xs">Gauche <input type="color" value={w.colorLeft} onChange={(e) => { const v = e.target.value; set((x) => { x.colorLeft = v; }); }} aria-label="Couleur gauche du filigrane" /></label>
+              <label className="flex items-center gap-1 text-xs">Droite <input type="color" value={w.colorRight} onChange={(e) => { const v = e.target.value; set((x) => { x.colorRight = v; }); }} aria-label="Couleur droite du filigrane" /></label>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Opacité</span><Slider label="Opacité du filigrane" min={0.05} max={1} step={0.01} value={w.opacity} onChange={(v) => set((x) => { x.opacity = v; })} testId="wizard-wm-opacity" /><span className="w-10 text-right">{Math.round(w.opacity * 100)} %</span></label>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Taille</span><Slider label="Taille du filigrane" min={0.3} max={2} step={0.05} value={w.scale} onChange={(v) => set((x) => { x.scale = v; })} testId="wizard-wm-scale" /></label>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Horizontal</span><Slider label="Position horizontale du filigrane" min={-1} max={1} step={0.02} value={w.offsetX} onChange={(v) => set((x) => { x.offsetX = v; })} /></label>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Vertical</span><Slider label="Position verticale du filigrane" min={-1} max={1} step={0.02} value={w.offsetY} onChange={(v) => set((x) => { x.offsetY = v; })} /></label>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Étape 6 : collectionneur                                             */
 /* ------------------------------------------------------------------ */
 
 function CollectorStep({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
   const c = state.collector;
-  const set = (k: "number" | "total" | "setCode" | "setName" | "language" | "year" | "note") => (e: { target: { value: string } }) => {
+  const set = (k: "number" | "total" | "setCode" | "setName" | "language" | "year" | "note" | "artist" | "serial") => (e: { target: { value: string } }) => {
     const v = e.target.value;
     update((s) => { s.collector[k] = v; });
   };
@@ -653,6 +821,11 @@ function CollectorStep({ state, update }: { state: WizardState; update: (f: (s: 
         <Field label="Langue"><input className={input} data-testid="wizard-language" value={c.language} onChange={set("language")} maxLength={5} /></Field>
         <Field label="Année"><input className={input} data-testid="wizard-year" value={c.year} onChange={set("year")} maxLength={10} /></Field>
       </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Artiste" hint="Affiché dans les infos (nouveau style)."><input className={input} data-testid="wizard-artist" value={c.artist} onChange={set("artist")} maxLength={80} /></Field>
+        <Field label="Numéro de série (facultatif)" hint="Ex. 042/500, en pastille sur l'illustration."><input className={input} data-testid="wizard-serial" value={c.serial} onChange={set("serial")} maxLength={20} /></Field>
+      </div>
+      <Toggle label="Nouveau style d'infos (rareté et numéro, puis code, langue et artiste)" checked={c.newStyle} onChange={(v) => update((s) => { s.collector.newStyle = v; })} testId="wizard-new-style" />
       <Field label="Nom de l'extension (facultatif)" hint="Devient le nom de la collection du projet."><input className={input} data-testid="wizard-set-name" value={c.setName} onChange={set("setName")} maxLength={120} /></Field>
       <Field label="Mention (facultatif)" hint="Ex. « Création personnelle », votre pseudo…"><input className={input} data-testid="wizard-note" value={c.note} onChange={set("note")} maxLength={120} /></Field>
       <Field label="Couleur du texte">
@@ -697,7 +870,7 @@ function WizardInner() {
   }, [aiStatus]);
   // Copie sur deux niveaux : les données de cadre et d'images (volumineuses, immuables) restent partagées
   const update = (f: (s: WizardState) => void) => setState((prev) => {
-    const next: WizardState = { ...prev, texts: { ...prev.texts }, art: { ...prev.art }, symbol: { ...prev.symbol }, collector: { ...prev.collector } };
+    const next: WizardState = { ...prev, texts: { ...prev.texts }, textOptions: { ...prev.textOptions }, art: { ...prev.art }, symbol: { ...prev.symbol }, watermark: { ...prev.watermark }, collector: { ...prev.collector } };
     f(next);
     return next;
   });
@@ -746,7 +919,8 @@ function WizardInner() {
             {step === 1 && <TextsStep state={state} update={update} />}
             {step === 2 && <ArtStep state={state} update={update} />}
             {step === 3 && <SymbolStep state={state} update={update} />}
-            {step === 4 && <CollectorStep state={state} update={update} />}
+            {step === 4 && <WatermarkStep state={state} update={update} />}
+            {step === 5 && <CollectorStep state={state} update={update} />}
           </section>
           <Preview state={state} />
         </div>

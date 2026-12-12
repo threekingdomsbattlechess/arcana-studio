@@ -15,6 +15,7 @@ test("créer une carte en 5 étapes depuis un modèle original, puis la modifier
 
   // 1. Cadre
   await page.getByTestId("wizard-type").selectOption("creature");
+  await page.getByTestId("wizard-look-styles").click();
   await page.getByTestId("wizard-style-futuriste").click();
   await page.getByTestId("wizard-next").click();
 
@@ -41,6 +42,8 @@ test("créer une carte en 5 étapes depuis un modèle original, puis la modifier
   await page.getByTestId("wizard-shape-star").click();
   await page.getByTestId("wizard-symbol-letters").fill("sv");
   await page.getByTestId("wizard-rarity").selectOption("mythic");
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-step-watermark")).toHaveAttribute("aria-current", "step");
   await page.getByTestId("wizard-next").click();
 
   // 5. Collectionneur
@@ -267,4 +270,59 @@ test("pas à pas : importer un cadre en plusieurs calques (archive ZIP)", async 
   const art = layers.find((l) => l.type === "image" && l.role === "art")!;
   expect(layers.indexOf(art)).toBeLessThan(layers.indexOf(frame));
   expect(Math.abs(art.x - (15 / W) * CARD_W)).toBeLessThan(12);
+});
+
+test("pas à pas : cadre classique, effets, nouvelles mises en page, filigrane et options avancées", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("start-wizard").click();
+  // Cadre classique hybride blanc/bleu, bordure or, légendaire + ciel étoilé
+  await page.getByTestId("wizard-color-U").click();
+  await page.getByTestId("wizard-border").selectOption("gold");
+  await page.getByTestId("wizard-effect-legendary").click();
+  await page.getByTestId("wizard-effect-nyx").click();
+  await page.getByTestId("wizard-type").selectOption("adventure");
+  await page.getByTestId("wizard-next").click();
+  await page.getByTestId("wizard-nickname").fill("Le Veilleur");
+  await page.getByTestId("wizard-date").fill("12 déc. 2026");
+  await page.getByTestId("wizard-rules").fill("Vigilance (Attaquer ne la fait pas s'engager.)");
+  await page.getByTestId("wizard-hide-reminder").check();
+  await page.getByTestId("wizard-step-art").click();
+  await page.getByTestId("wizard-art-file").setInputFiles({ name: "art.png", mimeType: "image/png", buffer: makeTestPng() });
+  await page.getByTestId("wizard-art-rotation").fill("10");
+  await page.getByTestId("wizard-art-gray").click();
+  await expect(page.getByTestId("wizard-art-gray")).toBeChecked();
+  await page.getByTestId("wizard-step-watermark").click();
+  await page.getByTestId("wizard-wm-mode-shape").click();
+  await page.getByTestId("wizard-wm-shape").nth(3).click();
+  await page.getByTestId("wizard-wm-color-Bleu / Rouge").click();
+  await page.getByTestId("wizard-step-collector").click();
+  await page.getByTestId("wizard-new-style").check();
+  await page.getByTestId("wizard-artist").fill("Camille");
+  await page.getByTestId("wizard-serial").fill("042/500");
+  await page.getByTestId("wizard-finish").click();
+  await expect(page.getByTestId("card-wizard")).toHaveCount(0);
+
+  const { project, assetData } = await readProject(page);
+  const card = project.cards[0] as unknown as { metadata: Record<string, string>; faces: { layers: AnyLayer[] }[] };
+  expect(card.metadata).toMatchObject({ cardType: "adventure", frameEffects: "legendary,nyx" });
+  const all = flat(card.faces[0]!.layers);
+  const names = all.map((l) => l.name);
+  for (const n of ["Couronne légendaire", "Ciel étoilé", "Aventure", "Filigrane", "Numéro de série", "Nom d'origine", "Tampon de date"]) expect(names, n).toContain(n);
+  expect(all.find((l) => l.type === "text" && l.role === "title")!.text).toBe("Le Veilleur");
+  expect(all.find((l) => l.type === "text" && l.role === "text")!.text).toBe("Vigilance");
+  expect(all.find((l) => l.name === "Infos de collection")!.text).toContain("✒ Camille");
+  const img = all.find((l) => l.type === "image" && l.role === "art")!;
+  expect(img.rotation).toBe(10);
+  // Noir et blanc : l'image enregistrée est en niveaux de gris
+  const { PNG } = await import("pngjs");
+  const gray = PNG.sync.read(Buffer.from(assetData[img.assetId as string]!.split(",")[1]!, "base64"));
+  expect(Math.abs(gray.data[0]! - gray.data[2]!)).toBeLessThan(3);
+
+  // Bataille : carte à l'horizontale
+  await page.getByTestId("btn-wizard").click();
+  await page.getByTestId("wizard-type").selectOption("battle");
+  await page.getByTestId("wizard-add").click();
+  const p2 = (await readProject(page)).project.cards as unknown as { widthMm: number; heightMm: number; faces: { layers: AnyLayer[] }[] }[];
+  expect([p2[1]!.widthMm, p2[1]!.heightMm]).toEqual([88, 63]);
+  expect(flat(p2[1]!.faces[0]!.layers).find((l) => l.name === "Défense")!.text).toBe("5");
 });
