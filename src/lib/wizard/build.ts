@@ -123,6 +123,8 @@ export interface WizardCollector {
   serial: string;
   /** auto : couleur prévue par le modèle, sinon clair cerné de noir */
   textColor: "auto" | "light" | "dark";
+  /** Lettre de rareté (C, U, R, M) dans les infos ; absente = affichée */
+  rarityLetter?: boolean;
 }
 
 /** Jeu d'icônes personnel (importé par l'utilisateur) : code → image. */
@@ -785,16 +787,17 @@ export function buildWizardCard(state: WizardState): WizardResult {
   if (c.enabled) {
     const num = [c.number.trim(), c.total.trim()].filter(Boolean).join("/");
     const artist = c.artist.trim();
+    const letter = c.rarityLetter === false ? "" : RARITY_LETTERS[c.rarity];
     const line1 = c.newStyle
-      ? [RARITY_LETTERS[c.rarity], c.number.trim() ? c.number.trim().padStart(4, "0") : ""].filter(Boolean).join(" ")
-      : [num, RARITY_LETTERS[c.rarity]].filter(Boolean).join(" ");
+      ? [letter, c.number.trim() ? c.number.trim().padStart(4, "0") : ""].filter(Boolean).join(" ")
+      : [num, letter].filter(Boolean).join(" ");
     const line2 = c.newStyle
       ? [[c.setCode.trim().toUpperCase(), c.language.trim().toUpperCase()].filter(Boolean).join(" • "), artist ? `✒ ${artist}` : ""].filter(Boolean).join("  ")
       : [c.setCode.trim().toUpperCase(), c.language.trim().toUpperCase()].filter(Boolean).join(" · ");
     const text = [line1, line2].filter(Boolean).join("\n");
     const x = oldInfo ? oldInfo.x : m;
-    const t = createText({ name: "Infos de collection", text, x, y: footTop, width: c.newStyle ? W * 0.5 : W * 0.34, fontSize: footSize, lineHeight: 1.15, fontFamily: "Arial", bold: true, fill: footFill, stroke: footStroke });
-    layers.push(t);
+    // Tout vidé : rien n'est écrit en bas de la carte
+    if (text) layers.push(createText({ name: "Infos de collection", text, x, y: footTop, width: c.newStyle ? W * 0.5 : W * 0.34, fontSize: footSize, lineHeight: 1.15, fontFamily: "Arial", bold: true, fill: footFill, stroke: footStroke }));
     const yearPart = [c.setName.trim(), c.year.trim()].filter(Boolean).join(" ");
     const right = [c.note.trim(), yearPart].filter(Boolean).join(" · ");
     // Signature du modèle sur la première ligne du pied, la mention en dessous

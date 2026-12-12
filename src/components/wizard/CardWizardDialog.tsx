@@ -932,6 +932,8 @@ function CollectorStep({ state, update }: { state: WizardState; update: (f: (s: 
         <Field label="Artiste" hint="Affiché dans les infos (nouveau style)."><input className={input} data-testid="wizard-artist" value={c.artist} onChange={set("artist")} maxLength={80} /></Field>
         <Field label="Numéro de série (facultatif)" hint="Ex. 042/500, en pastille sur l'illustration."><input className={input} data-testid="wizard-serial" value={c.serial} onChange={set("serial")} maxLength={20} /></Field>
       </div>
+      <Toggle label="Afficher la lettre de rareté (C, U, R, M)" checked={c.rarityLetter !== false} onChange={(v) => update((s) => { s.collector.rarityLetter = v; })} testId="wizard-rarity-letter" />
+      <p className="text-[11px] text-[var(--muted)]">Pour ne rien écrire en bas de la carte : videz les champs (numéro, total, code, langue, année, mention) et la signature, décochez la lettre de rareté, ou décochez tout en haut « Afficher les infos de collection ».</p>
       <Toggle label="Nouveau style d'infos (rareté et numéro, puis code, langue et artiste)" checked={c.newStyle} onChange={(v) => update((s) => { s.collector.newStyle = v; })} testId="wizard-new-style" />
       <Field label="Nom de l'extension (facultatif)" hint="Devient le nom de la collection du projet."><input className={input} data-testid="wizard-set-name" value={c.setName} onChange={set("setName")} maxLength={120} /></Field>
       <Field label="Mention (facultatif)" hint="Ex. « Création personnelle », votre pseudo…"><input className={input} data-testid="wizard-note" value={c.note} onChange={set("note")} maxLength={120} /></Field>
