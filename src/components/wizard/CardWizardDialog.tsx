@@ -1,0 +1,579 @@
+"use client";
+/**
+ * Créateur de carte pas à pas : 1. cadre, 2. textes, 3. illustration,
+ * 4. symbole d'extension, 5. infos de collection. Aperçu réel à droite (même moteur
+ * de rendu que l'éditeur) ; à la fin, la carte s'ouvre dans l'éditeur, entièrement modifiable.
+ */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronLeft, ChevronRight, ImagePlus, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
+import { Dialog } from "../ui/Dialog";
+import { Button, Slider, Toggle, cx } from "../ui/primitives";
+import { faceThumbnail } from "../canvas/offscreen";
+import { CARD_TYPES } from "@/lib/templates/cardTypes";
+import { STYLES } from "@/lib/templates/styles";
+import { ACCEPT_ATTR } from "@/lib/assets/import";
+import * as lib from "@/lib/library/store";
+import type { FramePayload, LibraryItem } from "@/lib/library/types";
+import { api, previewUrl } from "@/lib/community/client";
+import type { FrameListResponse, FrameSummary } from "@/lib/community/types";
+import { aiPost } from "@/lib/ai/client";
+import type { TextPlan } from "@/lib/ai/protocol";
+import {
+  RARITIES,
+  RARITY_LABELS,
+  SYMBOL_SHAPES,
+  SYMBOL_SHAPE_LABELS,
+  buildWizardCard,
+  defaultWizardState,
+  textsForType,
+  type WizardImage,
+  type WizardState,
+} from "@/lib/wizard/build";
+import { canAddToCurrent, closeWizard, finishWizard, useWizard, wizardImageFromDataUrl, wizardImageFromFile } from "@/store/wizard";
+import { useAi } from "@/store/ai";
+import { errorText, generateImages, refreshAiStatus } from "@/store/ai-actions";
+import { requireLogin, useCommunity } from "@/store/community";
+import { getState } from "@/store/editor";
+
+const STEPS = [
+  { id: "frame", label: "Cadre" },
+  { id: "texts", label: "Zones de texte" },
+  { id: "art", label: "Illustration" },
+  { id: "symbol", label: "Symbole d'extension" },
+  { id: "collector", label: "Collectionneur" },
+] as const;
+
+const input = "w-full rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-2 py-1.5 text-[13px] outline-none focus:border-[var(--accent)]";
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="block space-y-1">
+      <span className="text-xs font-medium">{label}</span>
+      {children}
+      {hint && <span className="block text-[11px] text-[var(--muted)]">{hint}</span>}
+    </label>
+  );
+}
+
+function Tabs<T extends string>({ value, options, onChange, testId }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; testId: string }) {
+  return (
+    <div className="flex flex-wrap gap-1" role="tablist">
+      {options.map((o) => (
+        <button key={o.value} type="button" role="tab" aria-selected={value === o.value} data-testid={`${testId}-${o.value}`} onClick={() => onChange(o.value)} className={cx("rounded-md px-2.5 py-1 text-xs", value === o.value ? "bg-[var(--accent)] text-[var(--accent-contrast)]" : "border border-[var(--border)] bg-[var(--panel-2)] hover:bg-[var(--panel-3)]")}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Aperçu réel de la carte, recalculé après chaque modification (rendus sérialisés). */
+function Preview({ state }: { state: WizardState }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
+  useEffect(() => {
+    const n = ++seq.current;
+    const t = setTimeout(() => {
+      try {
+        const { card, assetData } = buildWizardCard(state);
+        faceThumbnail(card, card.faces[0]!, assetData, 520)
+          .then((u) => {
+            if (n === seq.current) {
+              setSrc(u);
+              setError(null);
+            }
+          })
+          .catch((e) => n === seq.current && setError(String(e)));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    }, 180);
+    return () => clearTimeout(t);
+  }, [state]);
+  return (
+    <div className="sticky top-0 space-y-2">
+      {src ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="Aperçu de la carte" data-testid="wizard-preview" className="w-full rounded-xl shadow-lg" />
+      ) : (
+        <div className="flex aspect-[63/88] w-full items-center justify-center rounded-xl bg-[var(--panel-2)] text-xs text-[var(--muted)]">
+          <Loader2 className="animate-spin" size={18} />
+        </div>
+      )}
+      {error && <p className="text-[11px] text-[var(--danger)]">{error}</p>}
+      <p className="text-[11px] text-[var(--muted)]">Aperçu réel. Après création, chaque élément reste un calque modifiable dans l'éditeur.</p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Étape 1 : cadre                                                      */
+/* ------------------------------------------------------------------ */
+
+function FrameStep({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
+  const [source, setSource] = useState<"template" | "library" | "community">(state.frame.kind === "frame" ? state.frame.origin : "template");
+  const communityConfigured = useCommunity((s) => s.status?.configured ?? false);
+  const [items, setItems] = useState<LibraryItem[] | null>(null);
+  const [community, setCommunity] = useState<FrameSummary[] | null>(null);
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (source === "library" && !items) lib.listItems().then((l) => setItems(l.filter((i) => i.payload.kind === "frame"))).catch((e) => setError(String(e)));
+  }, [source, items]);
+  useEffect(() => {
+    if (source !== "community" || !communityConfigured) return;
+    const t = setTimeout(() => {
+      const p = new URLSearchParams({ section: "validated", sort: "popular", page: "1" });
+      if (q.trim()) p.set("q", q.trim());
+      api<FrameListResponse>(`/api/frames?${p}`).then((r) => { setCommunity(r.frames); setError(null); }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [source, q, communityConfigured]);
+
+  const fr = state.frame;
+  const pickCommunity = async (f: FrameSummary) => {
+    if (!requireLogin(() => void pickCommunity(f))) return;
+    setBusy(f.id);
+    try {
+      const { payload, name } = await api<{ payload: FramePayload; name: string }>(`/api/frames/${f.id}/use`, { body: {} });
+      update((s) => { s.frame = { kind: "frame", origin: "community", name, payload, communityId: f.id }; });
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-[var(--muted)]">Choisissez le cadre de la carte : un modèle original, un cadre de votre bibliothèque ou un cadre validé par la communauté.</p>
+      <Tabs value={source} onChange={setSource} testId="wizard-source" options={[{ value: "template", label: "Modèles originaux" }, { value: "library", label: "Ma bibliothèque" }, { value: "community", label: "Communauté" }]} />
+      {source === "template" && (
+        <div className="space-y-3">
+          <Field label="Famille de carte">
+            <select className={input} data-testid="wizard-type" value={fr.kind === "template" ? fr.typeId : "creature"} onChange={(e) => {
+              const typeId = e.target.value;
+              update((s) => {
+                s.frame = { kind: "template", typeId, styleId: s.frame.kind === "template" ? s.frame.styleId : "fantasy" };
+                s.texts = textsForType(typeId, s.texts);
+              });
+            }}>
+              {CARD_TYPES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </Field>
+          <div>
+            <span className="text-xs font-medium">Style</span>
+            <div className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {STYLES.map((s) => {
+                const active = fr.kind === "template" && fr.styleId === s.id;
+                const sw = (p: typeof s.outer) => (p.kind === "solid" ? p.color : p.kind === "none" ? "transparent" : p.stops[0]!.color);
+                return (
+                  <button key={s.id} type="button" data-testid={`wizard-style-${s.id}`} aria-pressed={active} onClick={() => update((st) => { st.frame = { kind: "template", typeId: st.frame.kind === "template" ? st.frame.typeId : "creature", styleId: s.id }; })} className={cx("flex items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs", active ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)] hover:bg-[var(--panel-2)]")}>
+                    <span className="flex shrink-0 overflow-hidden rounded border border-[var(--border)]">
+                      <span className="h-5 w-2.5" style={{ background: sw(s.outer) }} />
+                      <span className="h-5 w-2.5" style={{ background: sw(s.frame) }} />
+                      <span className="h-5 w-2.5" style={{ background: s.accent }} />
+                    </span>
+                    {s.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+      {source === "library" && (
+        <div>
+          {!items && <p className="text-xs text-[var(--muted)]">Chargement…</p>}
+          {items?.length === 0 && <p className="text-xs text-[var(--muted)]" data-testid="wizard-library-empty">Aucun cadre dans votre bibliothèque. Créez-en un avec l'éditeur de cadres ou l'IA, ou choisissez un modèle original.</p>}
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {items?.map((it) => {
+              const active = fr.kind === "frame" && fr.origin === "library" && fr.name === it.name && it.payload.kind === "frame" && fr.payload === it.payload.data;
+              return (
+                <button key={it.id} type="button" data-testid="wizard-library-frame" aria-pressed={active} onClick={() => it.payload.kind === "frame" && update((s) => { s.frame = { kind: "frame", origin: "library", name: it.name, payload: (it.payload as { data: FramePayload }).data }; })} className={cx("rounded-lg border p-1.5 text-left text-[11px]", active ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)] hover:bg-[var(--panel-2)]")}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {it.thumbnail ? <img src={it.thumbnail} alt="" className="mb-1 w-full rounded" /> : <div className="mb-1 aspect-[63/88] w-full rounded bg-[var(--panel-2)]" />}
+                  <span className="line-clamp-2">{it.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {source === "community" && (
+        <div className="space-y-2">
+          {!communityConfigured ? (
+            <p className="text-xs text-[var(--muted)]">La communauté n'est pas disponible sur ce serveur.</p>
+          ) : (
+            <>
+              <input className={input} placeholder="Rechercher un cadre validé…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher un cadre communautaire" />
+              <p className="text-[11px] text-[var(--muted)]">Utiliser un cadre communautaire demande d'être connecté. L'original publié n'est jamais modifié.</p>
+              {community?.length === 0 && <p className="text-xs text-[var(--muted)]">Aucun cadre validé pour le moment.</p>}
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                {community?.map((f) => {
+                  const active = fr.kind === "frame" && fr.communityId === f.id;
+                  return (
+                    <button key={f.id} type="button" data-testid="wizard-community-frame" aria-pressed={active} disabled={busy === f.id} onClick={() => void pickCommunity(f)} className={cx("rounded-lg border p-1.5 text-left text-[11px]", active ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)] hover:bg-[var(--panel-2)]")}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={previewUrl(f.id)} alt="" className="mb-1 w-full rounded" />
+                      <span className="line-clamp-2">{f.publicName ?? f.title}</span>
+                      {busy === f.id && <Loader2 size={12} className="animate-spin" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {fr.kind === "frame" && <p className="text-xs" data-testid="wizard-frame-chosen">Cadre choisi : <strong>{fr.name}</strong>{fr.origin === "community" ? " (communauté)" : " (bibliothèque)"}</p>}
+      {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Étape 2 : zones de texte                                             */
+/* ------------------------------------------------------------------ */
+
+function TextsStep({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
+  const status = useAi((s) => s.status);
+  const [brief, setBrief] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const t = state.texts;
+  const set = (k: keyof WizardState["texts"]) => (e: { target: { value: string } }) => {
+    const v = e.target.value;
+    update((s) => { s.texts[k] = v; });
+  };
+  const isPlaneswalker = state.frame.kind === "template" && state.frame.typeId === "planeswalker";
+  const suggest = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { text } = await aiPost<{ text: TextPlan }>("text", { brief, current: { nom: t.title, type: t.type, capacités: t.rules, ambiance: t.flavor, statistiques: t.stats } });
+      update((s) => {
+        if (text.name) s.texts.title = text.name;
+        if (text.typeLine) s.texts.type = text.typeLine;
+        if (text.rules) s.texts.rules = text.rules;
+        if (text.flavor) s.texts.flavor = text.flavor;
+        const stat = isPlaneswalker ? text.loyalty : text.stats;
+        if (stat && s.texts.stats) s.texts.stats = stat;
+      });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-[1fr_9rem] gap-2">
+        <Field label="Titre"><input className={input} data-testid="wizard-title" value={t.title} onChange={set("title")} maxLength={120} /></Field>
+        <Field label="Coût de mana" hint="Ex. 2WU ou {3}{R}{R}, hybride {W/U}. Vide = aucun."><input className={input} data-testid="wizard-mana" value={t.mana} onChange={set("mana")} maxLength={60} /></Field>
+      </div>
+      <Field label="Ligne de type"><input className={input} data-testid="wizard-type-line" value={t.type} onChange={set("type")} maxLength={160} /></Field>
+      <Field label="Texte des règles"><textarea className={cx(input, "min-h-24")} data-testid="wizard-rules" value={t.rules} onChange={set("rules")} maxLength={1500} /></Field>
+      <Field label="Texte d'ambiance (facultatif)"><textarea className={cx(input, "min-h-12")} data-testid="wizard-flavor" value={t.flavor} onChange={set("flavor")} maxLength={500} /></Field>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label={isPlaneswalker ? "Loyauté" : "Force / Endurance"} hint="Vide = pas de statistiques."><input className={input} data-testid="wizard-stats" value={t.stats} onChange={set("stats")} maxLength={12} /></Field>
+        <Field label="Signature" hint="Crédit de l'illustration."><input className={input} data-testid="wizard-signature" value={t.signature} onChange={set("signature")} maxLength={120} /></Field>
+      </div>
+      <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
+        <span className="flex items-center gap-1.5 text-xs font-medium"><Sparkles size={13} className="text-[var(--accent)]" /> Proposer les textes avec l'IA</span>
+        {status?.chat.available ? (
+          <>
+            <input className={input} placeholder="Idée de la carte : ex. un golem de glace qui protège les autres créatures" value={brief} onChange={(e) => setBrief(e.target.value)} data-testid="wizard-ai-brief" />
+            <Button size="sm" disabled={busy || !brief.trim()} onClick={() => void suggest()} data-testid="wizard-ai-texts">{busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />} Proposer</Button>
+          </>
+        ) : (
+          <p className="text-[11px] text-[var(--muted)]">{status ? "L'IA de texte n'est pas configurée sur ce serveur." : "Vérification de l'IA…"}</p>
+        )}
+        {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Étape 3 : illustration                                               */
+/* ------------------------------------------------------------------ */
+
+function ImagePicker({ onImage, testId, label }: { onImage: (img: WizardImage) => void; testId: string; label: string }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [drag, setDrag] = useState(false);
+  const take = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      onImage(await wizardImageFromFile(f));
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <div>
+      <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); void take(e.dataTransfer.files[0]); }} className={cx("flex flex-col items-center gap-2 rounded-lg border border-dashed p-3 text-xs", drag ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)]")}>
+        <Button size="sm" onClick={() => ref.current?.click()}><Upload size={13} /> {label}</Button>
+        <span className="text-[11px] text-[var(--muted)]">ou glissez une image ici (PNG, JPEG, WebP, SVG)</span>
+      </div>
+      <input ref={ref} type="file" hidden accept={ACCEPT_ATTR} data-testid={testId} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void take(f); }} />
+      {error && <p className="mt-1 text-xs text-[var(--danger)]">{error}</p>}
+    </div>
+  );
+}
+
+function LibraryImages({ onImage }: { onImage: (img: WizardImage) => void }) {
+  const [items, setItems] = useState<LibraryItem[] | null>(null);
+  useEffect(() => {
+    lib.listItems().then((l) => setItems(l.filter((i) => i.payload.kind === "image"))).catch(() => setItems([]));
+  }, []);
+  if (!items?.length) return null;
+  return (
+    <div className="space-y-1">
+      <span className="text-xs font-medium">Images de ma bibliothèque</span>
+      <div className="flex gap-1.5 overflow-x-auto pb-1">
+        {items.map((it) => it.payload.kind === "image" && (
+          <button key={it.id} type="button" title={it.name} className="h-14 w-14 shrink-0 overflow-hidden rounded border border-[var(--border)] hover:border-[var(--accent)]" onClick={async () => { const d = (it.payload as { data: { dataUrl: string } }).data; onImage(await wizardImageFromDataUrl(d.dataUrl, it.name)); }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={it.thumbnail ?? (it.payload.data as { dataUrl: string }).dataUrl} alt="" className="h-full w-full object-cover" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ArtStep({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
+  const status = useAi((s) => s.status);
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const a = state.art;
+  const setImage = (image: WizardImage | null) => update((s) => { s.art = { image, zoom: 1, offsetX: 0, offsetY: 0 }; });
+  const generate = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await generateImages({ prompt, size: "1536x1024", count: 1, refine: status?.chat.available ?? false });
+      const img = res.images[0];
+      if (!img) throw new Error("Aucune image reçue.");
+      setImage(await wizardImageFromDataUrl(`data:${img.mime};base64,${img.data}`, `IA — ${prompt.slice(0, 60)}`));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-[var(--muted)]">L'image remplit la fenêtre d'illustration du cadre, sous le cadre. Ajustez le cadrage avec le zoom et le décalage.</p>
+      <ImagePicker label="Importer une illustration" testId="wizard-art-file" onImage={setImage} />
+      <LibraryImages onImage={setImage} />
+      <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
+        <span className="flex items-center gap-1.5 text-xs font-medium"><ImagePlus size={13} className="text-[var(--accent)]" /> Générer avec l'IA</span>
+        {status?.imageGeneration.available ? (
+          <>
+            <textarea className={cx(input, "min-h-14")} placeholder="Décrivez l'illustration : sujet, ambiance, couleurs, style…" value={prompt} onChange={(e) => setPrompt(e.target.value)} data-testid="wizard-ai-art-prompt" />
+            <Button size="sm" disabled={busy || !prompt.trim()} onClick={() => void generate()} data-testid="wizard-ai-art">{busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />} Générer l'illustration</Button>
+          </>
+        ) : (
+          <p className="text-[11px] text-[var(--muted)]">{status ? "La génération d'images n'est pas configurée sur ce serveur." : "Vérification de l'IA…"}</p>
+        )}
+        {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
+      </div>
+      {a.image && (
+        <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5" data-testid="wizard-art-controls">
+          <div className="flex items-center justify-between text-xs">
+            <span className="truncate">Illustration : {a.image.meta.name} ({a.image.meta.width} × {a.image.meta.height})</span>
+            <Button size="sm" variant="ghost" onClick={() => setImage(null)} data-testid="wizard-art-remove"><Trash2 size={13} /> Retirer</Button>
+          </div>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Zoom</span><Slider label="Zoom" min={1} max={4} step={0.05} value={a.zoom} onChange={(v) => update((s) => { s.art.zoom = v; })} testId="wizard-art-zoom" /><span className="w-10 text-right">{Math.round(a.zoom * 100)} %</span></label>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Horizontal</span><Slider label="Décalage horizontal" min={-1} max={1} step={0.02} value={a.offsetX} onChange={(v) => update((s) => { s.art.offsetX = v; })} testId="wizard-art-x" /></label>
+          <label className="flex items-center gap-2 text-xs"><span className="w-20">Vertical</span><Slider label="Décalage vertical" min={-1} max={1} step={0.02} value={a.offsetY} onChange={(v) => update((s) => { s.art.offsetY = v; })} testId="wizard-art-y" /></label>
+          <p className="text-[11px] text-[var(--muted)]">Avec un zoom à 100 %, le décalage déplace l'image seulement dans le sens où elle dépasse de la fenêtre.</p>
+        </div>
+      )}
+      <Field label="Signature de l'artiste" hint="Même champ qu'à l'étape 2.">
+        <input className={input} value={state.texts.signature} onChange={(e) => { const v = e.target.value; update((s) => { s.texts.signature = v; }); }} maxLength={120} data-testid="wizard-art-signature" />
+      </Field>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Étape 4 : symbole d'extension                                        */
+/* ------------------------------------------------------------------ */
+
+function SymbolStep({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
+  const s = state.symbol;
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-[var(--muted)]">Le symbole se place à droite de la ligne de type. Sa couleur suit la rareté.</p>
+      <Tabs value={s.mode} testId="wizard-symbol-mode" onChange={(mode) => update((st) => { st.symbol.mode = mode; })} options={[{ value: "generated", label: "Symbole original" }, { value: "image", label: "Mon image" }, { value: "none", label: "Aucun" }]} />
+      <Field label="Rareté">
+        <select className={input} data-testid="wizard-rarity" value={state.collector.rarity} onChange={(e) => { const r = e.target.value as (typeof RARITIES)[number]; update((st) => { st.collector.rarity = r; }); }}>
+          {RARITIES.map((r) => <option key={r} value={r}>{RARITY_LABELS[r]}</option>)}
+        </select>
+      </Field>
+      {s.mode === "generated" && (
+        <>
+          <div>
+            <span className="text-xs font-medium">Forme</span>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {SYMBOL_SHAPES.map((sh) => (
+                <button key={sh} type="button" aria-pressed={s.shape === sh} data-testid={`wizard-shape-${sh}`} onClick={() => update((st) => { st.symbol.shape = sh; })} className={cx("rounded-md border px-2 py-1 text-xs", s.shape === sh ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)] hover:bg-[var(--panel-2)]")}>{SYMBOL_SHAPE_LABELS[sh]}</button>
+              ))}
+            </div>
+          </div>
+          <Field label="Lettres du symbole" hint="1 à 3 caractères. Vide = code d'extension (étape 5).">
+            <input className={input} data-testid="wizard-symbol-letters" value={s.letters} maxLength={3} onChange={(e) => { const v = e.target.value; update((st) => { st.symbol.letters = v; }); }} />
+          </Field>
+        </>
+      )}
+      {s.mode === "image" && (
+        <>
+          <ImagePicker label="Importer un symbole" testId="wizard-symbol-file" onImage={(img) => update((st) => { st.symbol.image = img; })} />
+          {s.image && <p className="text-xs">Symbole : {s.image.meta.name}</p>}
+        </>
+      )}
+      {s.mode !== "none" && (
+        <label className="flex items-center gap-2 text-xs"><span className="w-20">Taille</span><Slider label="Taille du symbole" min={0.5} max={1.6} step={0.05} value={s.scale} onChange={(v) => update((st) => { st.symbol.scale = v; })} testId="wizard-symbol-scale" /><span className="w-10 text-right">{Math.round(s.scale * 100)} %</span></label>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Étape 5 : collectionneur                                             */
+/* ------------------------------------------------------------------ */
+
+function CollectorStep({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
+  const c = state.collector;
+  const set = (k: "number" | "total" | "setCode" | "setName" | "language" | "year" | "note") => (e: { target: { value: string } }) => {
+    const v = e.target.value;
+    update((s) => { s.collector[k] = v; });
+  };
+  return (
+    <div className="space-y-3">
+      <Toggle label="Afficher les infos de collection en bas de la carte" checked={c.enabled} onChange={(v) => update((s) => { s.collector.enabled = v; })} testId="wizard-collector-enabled" />
+      <div className="grid grid-cols-3 gap-2">
+        <Field label="Numéro"><input className={input} data-testid="wizard-number" value={c.number} onChange={set("number")} maxLength={10} /></Field>
+        <Field label="Sur un total de"><input className={input} data-testid="wizard-total" value={c.total} onChange={set("total")} maxLength={10} /></Field>
+        <Field label="Rareté">
+          <select className={input} value={c.rarity} onChange={(e) => { const r = e.target.value as (typeof RARITIES)[number]; update((s) => { s.collector.rarity = r; }); }} data-testid="wizard-collector-rarity">
+            {RARITIES.map((r) => <option key={r} value={r}>{RARITY_LABELS[r]}</option>)}
+          </select>
+        </Field>
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        <Field label="Code d'extension"><input className={input} data-testid="wizard-set-code" value={c.setCode} onChange={set("setCode")} maxLength={12} /></Field>
+        <Field label="Langue"><input className={input} data-testid="wizard-language" value={c.language} onChange={set("language")} maxLength={5} /></Field>
+        <Field label="Année"><input className={input} data-testid="wizard-year" value={c.year} onChange={set("year")} maxLength={10} /></Field>
+      </div>
+      <Field label="Nom de l'extension (facultatif)" hint="Devient le nom de la collection du projet."><input className={input} data-testid="wizard-set-name" value={c.setName} onChange={set("setName")} maxLength={120} /></Field>
+      <Field label="Mention (facultatif)" hint="Ex. « Création personnelle », votre pseudo…"><input className={input} data-testid="wizard-note" value={c.note} onChange={set("note")} maxLength={120} /></Field>
+      <Field label="Couleur du texte">
+        <select className={input} value={c.textColor} onChange={(e) => { const v = e.target.value as typeof c.textColor; update((s) => { s.collector.textColor = v; }); }} data-testid="wizard-collector-color">
+          <option value="auto">Automatique</option>
+          <option value="light">Clair</option>
+          <option value="dark">Foncé</option>
+        </select>
+      </Field>
+      <Field label="Nom de la carte dans le projet" hint="Par défaut : le titre.">
+        <input className={input} data-testid="wizard-card-name" value={state.cardName} placeholder={state.texts.title} onChange={(e) => { const v = e.target.value; update((s) => { s.cardName = v; }); }} maxLength={120} />
+      </Field>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Fenêtre                                                              */
+/* ------------------------------------------------------------------ */
+
+export function CardWizardDialog() {
+  const open = useWizard((s) => s.open);
+  if (!open) return null;
+  return <WizardInner />;
+}
+
+function WizardInner() {
+  const initialFrame = useWizard((s) => s.initialFrame);
+  const [state, setState] = useState<WizardState>(() => {
+    const s = defaultWizardState();
+    if (initialFrame) {
+      s.frame = initialFrame;
+      if (initialFrame.kind === "frame") s.texts.mana = "";
+    }
+    return s;
+  });
+  const [step, setStep] = useState(initialFrame ? 1 : 0);
+  const [busy, setBusy] = useState(false);
+  const aiStatus = useAi((s) => s.status);
+  useEffect(() => {
+    if (!aiStatus) void refreshAiStatus();
+  }, [aiStatus]);
+  // Copie sur deux niveaux : les données de cadre et d'images (volumineuses, immuables) restent partagées
+  const update = (f: (s: WizardState) => void) => setState((prev) => {
+    const next: WizardState = { ...prev, texts: { ...prev.texts }, art: { ...prev.art }, symbol: { ...prev.symbol }, collector: { ...prev.collector } };
+    f(next);
+    return next;
+  });
+  const addPossible = useMemo(() => canAddToCurrent(), []);
+  const last = step === STEPS.length - 1;
+  const finish = async (mode: "new" | "add") => {
+    setBusy(true);
+    try {
+      await finishWizard(state, mode);
+    } catch (e) {
+      getState().toast(`Création impossible : ${e instanceof Error ? e.message : String(e)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title="Créateur de carte pas à pas"
+      onClose={closeWizard}
+      width={1180}
+      footer={
+        <>
+          <Button onClick={closeWizard}>Annuler</Button>
+          <Button disabled={step === 0} onClick={() => setStep((s) => s - 1)} data-testid="wizard-prev"><ChevronLeft size={14} /> Précédent</Button>
+          {!last && <Button variant="primary" onClick={() => setStep((s) => s + 1)} data-testid="wizard-next">Suivant <ChevronRight size={14} /></Button>}
+          {addPossible && <Button disabled={busy} onClick={() => void finish("add")} data-testid="wizard-add" title="Ajoute la carte à la collection ouverte">Ajouter au projet ouvert</Button>}
+          <Button variant={last ? "primary" : "default"} disabled={busy} onClick={() => void finish("new")} data-testid="wizard-finish">{busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Créer la carte</Button>
+        </>
+      }
+    >
+      <div data-testid="card-wizard">
+        <ol className="mb-4 flex flex-wrap gap-1.5" aria-label="Étapes">
+          {STEPS.map((s, i) => (
+            <li key={s.id}>
+              <button type="button" aria-current={i === step ? "step" : undefined} onClick={() => setStep(i)} data-testid={`wizard-step-${s.id}`} className={cx("flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs", i === step ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-contrast)]" : i < step ? "border-[var(--accent)] text-[var(--text)]" : "border-[var(--border)] text-[var(--muted)]")}>
+                <span className="font-semibold">{i + 1}</span> {s.label}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <div className="grid gap-5 md:grid-cols-[1fr_340px]">
+          <section aria-label={STEPS[step]!.label}>
+            <h3 className="mb-2 text-sm font-semibold">Étape {step + 1} : {STEPS[step]!.label}</h3>
+            {step === 0 && <FrameStep state={state} update={update} />}
+            {step === 1 && <TextsStep state={state} update={update} />}
+            {step === 2 && <ArtStep state={state} update={update} />}
+            {step === 3 && <SymbolStep state={state} update={update} />}
+            {step === 4 && <CollectorStep state={state} update={update} />}
+          </section>
+          <Preview state={state} />
+        </div>
+      </div>
+    </Dialog>
+  );
+}

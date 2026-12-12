@@ -15,6 +15,7 @@ import { Toasts } from "./Toasts";
 import { AiPanel } from "./ai/AiPanel";
 import { AiDialogs } from "./ai/AiDialogs";
 import { CommunityDialogs } from "./community/CommunityDialogs";
+import { CardWizardDialog } from "./wizard/CardWizardDialog";
 import { CardsPanel } from "./collection/CardsPanel";
 import { useShortcuts } from "./useShortcuts";
 import { cx } from "./ui/primitives";
@@ -65,6 +66,7 @@ export function App() {
       )}
       <Dialogs />
       <AiDialogs />
+      <CardWizardDialog />
       <CommunityDialogs />
       <Toasts />
     </div>

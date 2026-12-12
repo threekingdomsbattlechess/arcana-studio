@@ -246,6 +246,28 @@ test("34-35 : tout utilisateur utilise un cadre publié ; l'original reste intac
   expect(put.status()).toBe(405);
 });
 
+test("créateur pas à pas avec un cadre communautaire validé", async () => {
+  await akiraPage.getByTestId("btn-community").click();
+  await akiraPage.getByTestId("community-tab-validated").click();
+  await akiraPage.getByTestId("community-search").fill(sakuraUser);
+  await akiraPage.locator(`[data-testid="community-frame"][data-public-name="${sakuraName}"]`).getByTestId("frame-wizard").click();
+  await expect(akiraPage.getByTestId("wizard-step-texts")).toHaveAttribute("aria-current", "step");
+  await akiraPage.getByTestId("wizard-title").fill("Carte communautaire");
+  // Étape 1 : l'onglet Communauté liste les cadres validés
+  await akiraPage.getByTestId("wizard-step-frame").click();
+  await expect(akiraPage.getByTestId("wizard-frame-chosen")).toContainText(sakuraName);
+  await akiraPage.getByTestId("wizard-source-community").click();
+  await expect(akiraPage.getByTestId("wizard-community-frame").first()).toBeVisible();
+  await akiraPage.getByTestId("wizard-finish").click();
+  await expect(akiraPage.getByTestId("card-wizard")).toHaveCount(0);
+  const proj = await readProject(akiraPage);
+  const card = proj.project.cards[0] as unknown as { metadata: Record<string, string>; faces: { layers: { name: string; type: string; role: string; text?: string }[] }[] };
+  const layers = card.faces[0]!.layers;
+  expect(layers.some((l) => l.type === "group" && l.name === `Cadre : ${sakuraName}`)).toBe(true);
+  expect(layers.find((l) => l.type === "text" && l.role === "title")!.text).toBe("Carte communautaire");
+  expect(card.metadata.communityFrameId).toBe(sakuraFrameId);
+});
+
 test("36 : une variante dérivée est soumise à un nouveau vote et crédite l'original", async () => {
   await akiraPage.getByTestId("btn-community").click();
   await akiraPage.getByTestId("community-tab-validated").click();

@@ -6,6 +6,7 @@ import { useSettings } from "@/store/settings";
 import * as lib from "@/lib/library/store";
 import { KIND_LABELS, LIBRARY_KINDS, matchesQuery, parseItemFile, serializeItem, type LibraryItem, type LibraryKind } from "@/lib/library/types";
 import { proposeLibraryItem } from "@/store/community-actions";
+import { openWizard } from "@/store/wizard";
 import { applyFrame, createCardFromLibraryFrame, applyPersonalTemplate, insertElement, insertImageItem, applyImageItemAsBackground, openFrameInEditor, saveImageToLibrary } from "@/store/library-actions";
 import { downloadBlob, safeFilename } from "@/lib/export/raster";
 import { getState } from "@/store/editor";
@@ -135,6 +136,7 @@ export function LibraryDialog({ onClose }: { onClose: () => void }) {
                     {item.payload.kind === "frame" && (
                       <>
                         <Button size="sm" onClick={async () => { await createCardFromLibraryFrame(item); onClose(); }} title="Nouvelle carte : fenêtre d'illustration prête sous le cadre, textes placés dans ses zones" data-testid="library-card-from-frame">Créer une carte</Button>
+                        <Button size="sm" onClick={() => { if (item.payload.kind !== "frame") return; onClose(); openWizard({ kind: "frame", origin: "library", name: item.name, payload: item.payload.data }); }} title="Créateur de carte en 5 étapes avec ce cadre" data-testid="library-wizard">Pas à pas</Button>
                         <Button size="sm" onClick={async () => { await openFrameInEditor(item); onClose(); }} data-testid="library-edit-frame">Modifier</Button>
                         <Button size="sm" onClick={async () => { await openFrameInEditor(item, true); onClose(); }} title="Crée une nouvelle ressource qui conserve la référence au cadre d'origine">Variante</Button>
                         <Button size="sm" onClick={() => { onClose(); proposeLibraryItem(item); }} title="Proposer mon cadre à la communauté" data-testid="library-propose">Proposer</Button>

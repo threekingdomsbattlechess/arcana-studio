@@ -3,7 +3,9 @@ import { useRef } from "react";
 import { Cloud,
   FilePlus2, FolderOpen, Save, SaveAll, Upload, Download, Undo2, Redo2, LayoutTemplate, Library, Users, Sparkles, Settings, UserCircle,
   Sun, Moon, Maximize2, Keyboard, History, FileJson, House,
+  ListOrdered,
 } from "lucide-react";
+import { openWizard } from "@/store/wizard";
 import { getState, useEditor, useProject } from "@/store/editor";
 import { useSettings } from "@/store/settings";
 import { canRedo, canUndo } from "@/lib/history/history";
@@ -42,6 +44,7 @@ export function TopBar() {
         </button>
       )}
       <IconButton label="Nouveau projet" shortcut="Ctrl+Alt+N" onClick={() => openDialog("new")} data-testid="btn-new"><FilePlus2 size={16} /></IconButton>
+      <IconButton label="Créer une carte pas à pas" onClick={() => openWizard()} data-testid="btn-wizard"><ListOrdered size={16} /></IconButton>
       <IconButton label="Ouvrir" shortcut="Ctrl+O" onClick={() => openDialog("open")} data-testid="btn-open"><FolderOpen size={16} /></IconButton>
       <IconButton label="Enregistrer" shortcut="Ctrl+S" disabled={!project} onClick={() => void saveNow({ manual: true })} data-testid="btn-save"><Save size={16} /></IconButton>
       <IconButton label="Enregistrer sous" shortcut="Ctrl+Maj+S" disabled={!project} onClick={() => openDialog("saveAs")}><SaveAll size={16} /></IconButton>
