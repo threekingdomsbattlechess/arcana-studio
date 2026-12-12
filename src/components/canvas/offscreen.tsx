@@ -23,6 +23,7 @@ export interface RenderFaceOptions {
 function collectAssetIds(layers: Layer[], out = new Set<string>()): Set<string> {
   for (const l of layers) {
     if (l.type === "image") out.add(l.assetId);
+    if (l.type === "text" && l.symbols) for (const id of Object.values(l.symbols)) out.add(id);
     if (l.type === "group") collectAssetIds(l.children, out);
   }
   return out;

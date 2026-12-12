@@ -5,7 +5,7 @@
  */
 import { createCard, createEllipse, createGroup, createImage, createPolygon, createRect, createStar, createText, defaultStroke, solid } from "../document/factory";
 import { newId } from "../document/ids";
-import { walkLayers } from "../document/tree";
+import { collectAssetIds, walkLayers } from "../document/tree";
 import type { AssetMeta, Card, Layer, LayerRole, Paint, TextLayer } from "../document/types";
 import { mmToDoc } from "../geometry/units";
 import type { FramePayload } from "../library/types";
@@ -16,6 +16,7 @@ import { applyFrameEffects, type FrameEffect } from "../templates/effects";
 import { getStyle } from "../templates/styles";
 import { getShape } from "../shapes/catalog";
 import { instantiateShape } from "../shapes/instantiate";
+import { normalizeSymbolCode, symbolCodesIn } from "../iconset/codes";
 
 /* ------------------------------------------------------------------ */
 /* État de l'assistant                                                  */
@@ -124,8 +125,15 @@ export interface WizardCollector {
   textColor: "auto" | "light" | "dark";
 }
 
+/** Jeu d'icônes personnel (importé par l'utilisateur) : code → image. */
+export interface WizardIcons {
+  enabled: boolean;
+  set: Record<string, WizardImage>;
+}
+
 export interface WizardState {
   cardName: string;
+  icons?: WizardIcons;
   frame: WizardFrame;
   texts: WizardTexts;
   textOptions: WizardTextOptions;
@@ -228,7 +236,7 @@ function paintFor(colors: string[]): Paint {
 }
 
 /** Groupe « Coût de mana » aligné à droite sur `right`, centré verticalement sur `cy`. */
-export function buildManaGroup(input: string, right: number, cy: number, size: number): Layer | null {
+export function buildManaGroup(input: string, right: number, cy: number, size: number, icons?: Record<string, WizardImage>): Layer | null {
   const tokens = parseManaCost(input);
   if (tokens.length === 0) return null;
   const gap = size * 0.12;
@@ -236,6 +244,13 @@ export function buildManaGroup(input: string, right: number, cy: number, size: n
   tokens.forEach((tk, idx) => {
     const k = tokens.length - 1 - idx;
     const x = right - size * (k + 1) - gap * k;
+    const icon = icons?.[normalizeSymbolCode(tk.label) ?? ""];
+    if (icon) {
+      const r = Math.min(size / (icon.meta.width || 1), size / (icon.meta.height || 1));
+      const iw = (icon.meta.width || 1) * r, ih = (icon.meta.height || 1) * r;
+      children.push(createImage({ assetId: icon.assetId, name: `Symbole ${idx + 1} (${tk.label})`, x: x + (size - iw) / 2, y: cy - ih / 2, width: iw, height: ih }));
+      return;
+    }
     children.push(createEllipse({ name: `Symbole ${idx + 1}`, x, y: cy - size / 2, width: size, height: size, fill: paintFor(tk.colors), stroke: defaultStroke(true, "#1A1A1A", Math.max(1, size * 0.06)) }));
     const fs = tk.label.length > 2 ? size * 0.42 : tk.label.length > 1 ? size * 0.55 : size * 0.68;
     children.push(createText({ name: `Valeur ${idx + 1}`, text: tk.label, x, y: cy - fs * 0.6, width: size, fontSize: fs, align: "center", bold: true, fontFamily: "Arial", fill: solid("#1A1A1A") }));
@@ -438,6 +453,7 @@ export function buildWizardCard(state: WizardState): WizardResult {
   const W = mmToDoc(card.widthMm);
   const H = mmToDoc(card.heightMm);
   const fromFrame = state.frame.kind === "frame";
+  const icons = state.icons?.enabled && Object.keys(state.icons.set).length ? state.icons.set : undefined;
   let layers = face.layers;
   const m = W * 0.06;
 
@@ -531,7 +547,7 @@ export function buildWizardCard(state: WizardState): WizardResult {
     const size = ob ? ob.height : (title?.fontSize ?? H * 0.04) * 1.1;
     const right = ob ? ob.x + ob.width : title!.x + title!.width;
     const cy = ob ? ob.y + ob.height / 2 : title!.y + (title!.fontSize * title!.lineHeight) / 2;
-    const group = manaInput ? buildManaGroup(manaInput, right, cy, size) : null;
+    const group = manaInput ? buildManaGroup(manaInput, right, cy, size, icons) : null;
     const idx = oldMana ? layers.indexOf(oldMana) : layers.length;
     layers = layers.filter((l) => l !== oldMana);
     if (group) layers.splice(idx, 0, group);
@@ -661,6 +677,22 @@ export function buildWizardCard(state: WizardState): WizardResult {
     if (right) {
       const r = createText({ name: "Mention de collection", text: right, x: W * 0.42, y: footTop + footLine, width: W * 0.58 - x - (oldInfo ? W * 0.05 : 0), fontSize: footSize * 0.9, align: "right", fontFamily: "Arial", fill: footFill, stroke: footStroke });
       layers.push(r);
+    }
+  }
+
+  // Jeu d'icônes personnel : « {W} », « {T} »… des textes s'affichent avec les icônes importées
+  if (icons) {
+    walkLayers(layers, (l) => {
+      if (l.type !== "text" || !l.text.includes("{")) return;
+      const map: Record<string, string> = {};
+      for (const code of symbolCodesIn(l.text)) if (icons[code]) map[code] = icons[code]!.assetId;
+      if (Object.keys(map).length) l.symbols = map;
+    });
+    const used = collectAssetIds(layers);
+    for (const icon of Object.values(icons)) {
+      if (!used.has(icon.assetId)) continue;
+      assets[icon.assetId] = icon.meta;
+      assetData[icon.assetId] = icon.dataUrl;
     }
   }
 

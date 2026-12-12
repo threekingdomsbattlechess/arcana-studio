@@ -181,6 +181,8 @@ export interface TextLayer extends BoxLayerBase {
   stroke: Stroke;
   /** La hauteur suit le contenu */
   autoHeight: boolean;
+  /** Icônes en ligne : code de symbole (« W », « 2 », « T »…) → image. « {W} » dans le texte affiche l'icône. */
+  symbols?: Record<string, Id>;
 }
 
 export interface ImageCrop {

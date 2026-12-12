@@ -1,6 +1,8 @@
 "use client";
 import Konva from "konva";
 import type { TextLayer } from "@/lib/document/types";
+import { hasInlineSymbols } from "@/lib/iconset/layout";
+import { richLayout } from "./richText";
 
 let probe: Konva.Text | null = null;
 
@@ -11,6 +13,7 @@ export function fontStyleOf(l: Pick<TextLayer, "bold" | "italic">): string {
 /** Hauteur réelle d'un texte (pour l'ajustement automatique). */
 export function measureTextHeight(l: TextLayer): number {
   if (typeof window === "undefined") return l.height;
+  if (hasInlineSymbols(l.text, l.symbols)) return Math.max(1, richLayout(l).height);
   probe ??= new Konva.Text({});
   probe.setAttrs({
     text: l.text || " ",

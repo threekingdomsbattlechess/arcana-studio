@@ -110,6 +110,7 @@ const textSchema = z.object({
   fill: paintSchema,
   stroke: strokeSchema,
   autoHeight: z.boolean(),
+  symbols: z.record(z.string().min(1).max(16), z.string().min(1).max(200)).optional(),
 });
 const imageSchema = z.object({
   ...box,
