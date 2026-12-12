@@ -382,3 +382,50 @@ test("pas à pas : jeu d'icônes personnel (coût de mana et symboles dans les r
   await page.getByTestId("wizard-icons-clear").click();
   await expect(page.getByTestId("wizard-icon-W")).toHaveCount(0);
 });
+
+test("pas à pas : régler la position, la taille et l'alignement des zones", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("start-wizard").click();
+  await page.getByTestId("wizard-next").click();
+  const adjust = page.getByTestId("wizard-adjust");
+  await adjust.getByTestId("wizard-adjust-zone").selectOption("stats");
+  await adjust.getByTestId("wizard-adjust-x").fill("-2");
+  await adjust.getByTestId("wizard-adjust-align-right").click();
+  await expect(adjust.getByTestId("wizard-adjust-zone")).toContainText("Force / Endurance (ou loyauté) (modifiée)");
+  await adjust.getByTestId("wizard-adjust-zone").selectOption("mana");
+  await expect(adjust.getByTestId("wizard-adjust-align-center")).toHaveCount(0);
+  await adjust.getByTestId("wizard-adjust-scale").fill("1.5");
+  await adjust.getByTestId("wizard-adjust-zone").selectOption("title");
+  await adjust.getByTestId("wizard-adjust-y").fill("1");
+  await adjust.getByTestId("wizard-adjust-reset").click();
+  await page.getByTestId("wizard-finish").click();
+  await expect(page.getByTestId("card-wizard")).toHaveCount(0);
+
+  const { project } = await readProject(page);
+  const all = flat(project.cards[0]!.faces[0]!.layers);
+  const stats = all.find((l) => l.type === "text" && l.role === "stats")!;
+  expect(stats.align).toBe("right");
+  const zone = all.find((l) => l.type === "rect" && l.role === "stats")!;
+  expect((stats.x as number) - (zone.x as number)).toBeCloseTo(-0.02 * CARD_W, 0);
+  expect(all.find((l) => l.role === "mana")!.scaleX).toBeCloseTo(1.5);
+  // Titre rétabli : aucun décalage
+  expect(all.find((l) => l.type === "text" && l.role === "title")!.align).not.toBe("center");
+});
+
+test("pas à pas : déplacer et agrandir l'illustration sans bouger le cadre", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("start-wizard").click();
+  await page.getByTestId("wizard-step-art").click();
+  await page.getByTestId("wizard-art-file").setInputFiles({ name: "art.png", mimeType: "image/png", buffer: makeTestPng() });
+  const adjust = page.getByTestId("wizard-adjust");
+  await expect(adjust.getByTestId("wizard-adjust-zone")).toBeHidden();
+  await adjust.getByTestId("wizard-adjust-x").fill("3");
+  await adjust.getByTestId("wizard-adjust-scale").fill("1.2");
+  await page.getByTestId("wizard-finish").click();
+  const all = flat((await readProject(page)).project.cards[0]!.faces[0]!.layers);
+  const art = all.find((l) => l.type === "image" && l.role === "art")!;
+  const zone = all.find((l) => l.type !== "image" && l.role === "art")!;
+  expect(art.width as number).toBeCloseTo((zone.width as number) * 1.2, 0);
+  const cxArt = (art.x as number) + (art.width as number) / 2, cxZone = (zone.x as number) + (zone.width as number) / 2;
+  expect(cxArt - cxZone).toBeCloseTo(0.03 * CARD_W, 0);
+});

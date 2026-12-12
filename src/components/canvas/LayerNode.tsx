@@ -126,7 +126,7 @@ function SymbolTextNode({ layer, assets, hidden }: { layer: Extract<Layer, { typ
               fillAfterStrokeEnabled
             />
           ) : (
-            <SymbolImage key={`${i}-${k}`} src={assets[layer.symbols?.[it.code] ?? ""]} x={it.x} y={ln.y + offY + (lh - symbolSize) / 2} size={symbolSize} />
+            <SymbolImage key={`${i}-${k}`} src={assets[layer.symbols?.[it.code] ?? ""]} x={it.x} y={ln.y + offY + (lh - symbolSize) / 2 + (layer.symbolOffsetY ?? 0) * layer.fontSize} size={symbolSize} />
           ),
         ),
       )}

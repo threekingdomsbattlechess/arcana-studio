@@ -183,6 +183,10 @@ export interface TextLayer extends BoxLayerBase {
   autoHeight: boolean;
   /** Icônes en ligne : code de symbole (« W », « 2 », « T »…) → image. « {W} » dans le texte affiche l'icône. */
   symbols?: Record<string, Id>;
+  /** Taille des icônes en ligne (1 = normale) */
+  symbolScale?: number;
+  /** Décalage vertical des icônes en ligne, en fraction de la taille de police (positif = vers le bas) */
+  symbolOffsetY?: number;
 }
 
 export interface ImageCrop {

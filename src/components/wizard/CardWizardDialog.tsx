@@ -42,6 +42,7 @@ import { requireLogin, useCommunity } from "@/store/community";
 import { getState } from "@/store/editor";
 import { walkLayers } from "@/lib/document/tree";
 import { IconSetPanel, useIconSetLoader } from "./IconSetPanel";
+import { AdjustPanel } from "./AdjustPanel";
 import { TKBC_SYMBOLS, renderTkbcSymbol, tkbcSymbolUrl } from "@/lib/tkbc/symbols";
 import { filesFromZip } from "./zipFiles";
 
@@ -529,6 +530,7 @@ function TextsStep({ state, update }: { state: WizardState; update: (f: (s: Wiza
       <label className="flex items-center gap-2 text-xs"><span className="w-36">Taille du texte des règles</span><Slider label="Taille du texte des règles" min={0.6} max={1.6} step={0.05} value={state.textOptions.rulesScale} onChange={(v) => update((s) => { s.textOptions.rulesScale = v; })} testId="wizard-rules-scale" /><span className="w-10 text-right">{Math.round(state.textOptions.rulesScale * 100)} %</span></label>
       <Toggle label="Masquer les textes de rappel (entre parenthèses)" checked={state.textOptions.hideReminder} onChange={(v) => update((s) => { s.textOptions.hideReminder = v; })} testId="wizard-hide-reminder" />
       <IconSetPanel state={state} update={update} />
+      <AdjustPanel state={state} update={update} />
       <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
         <span className="flex items-center gap-1.5 text-xs font-medium"><Sparkles size={13} className="text-[var(--accent)]" /> Proposer les textes avec l'IA</span>
         {status?.chat.available ? (
@@ -660,6 +662,9 @@ function ArtStep({ state, update }: { state: WizardState; update: (f: (s: Wizard
           <Toggle label="Noir et blanc" checked={a.grayscale} onChange={(v) => void setGray(v)} testId="wizard-art-gray" />
           <p className="text-[11px] text-[var(--muted)]">Avec un zoom à 100 %, le décalage déplace l'image seulement dans le sens où elle dépasse de la fenêtre.</p>
         </div>
+      )}
+      {a.image && (
+        <AdjustPanel state={state} update={update} zones={["art"]} title="Position et taille de l'image sur la carte" />
       )}
       <Field label="Signature de l'artiste" hint="Même champ qu'à l'étape 2.">
         <input className={input} value={state.texts.signature} onChange={(e) => { const v = e.target.value; update((s) => { s.texts.signature = v; }); }} maxLength={120} data-testid="wizard-art-signature" />

@@ -28,5 +28,6 @@ export function richLayout(l: TextLayer) {
     align: l.align,
     has: (c) => !!symbols[c],
     measure: textMeasurer(l),
+    symbolScale: l.symbolScale,
   });
 }

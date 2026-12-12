@@ -336,3 +336,54 @@ describe("jeu d'icônes personnel", () => {
     expect(Object.keys(r.assetData)).toEqual([]);
   });
 });
+
+describe("réglages manuels des zones", () => {
+  const find = (s: WizardState, pred: (l: Layer) => boolean) => {
+    const all: Layer[] = [];
+    walkLayers(buildWizardCard(s).card.faces[0]!.layers, (l) => all.push(l));
+    return all.find(pred)!;
+  };
+  it("déplace, agrandit et aligne une zone de texte ; met le coût de mana à l'échelle", () => {
+    const base = defaultWizardState();
+    const W = mmToDoc(63), H = mmToDoc(88);
+    const t0 = find(base, (l) => l.type === "text" && l.role === "title") as TextLayer;
+    const m0 = find(base, (l) => l.role === "mana") as Extract<Layer, { type: "group" }>;
+    const s: WizardState = { ...base, adjust: { title: { dx: 2, dy: -1, scale: 1.2, align: "center" }, mana: { dx: 0, dy: 1, scale: 0.8 } } };
+    const t1 = find(s, (l) => l.type === "text" && l.role === "title") as TextLayer;
+    expect(t1.x - t0.x).toBeCloseTo(W * 0.02);
+    expect(t1.fontSize).toBeCloseTo(t0.fontSize * 1.2);
+    expect(t1.align).toBe("center");
+    // Centre vertical de la ligne conservé, puis décalé de -1 %
+    expect(t1.y + (t1.fontSize * t1.lineHeight) / 2 - (t0.y + (t0.fontSize * t0.lineHeight) / 2)).toBeCloseTo(-H * 0.01);
+    const m1 = find(s, (l) => l.role === "mana") as Extract<Layer, { type: "group" }>;
+    expect(m1.scaleX).toBeCloseTo(m0.scaleX * 0.8);
+    const p = createProject("Réglages", buildWizardCard(s).card);
+    expect(projectSchema.safeParse(p).success).toBe(true);
+  });
+  it("règle la taille et la hauteur des icônes dans les textes", () => {
+    const icon = { assetId: "icon-T", dataUrl: "data:image/png;base64,AA", meta: { id: "icon-T", name: "T.png", mime: "image/png", width: 8, height: 8, bytes: 2 } };
+    const s: WizardState = { ...defaultWizardState(), icons: { enabled: true, set: { T: icon } }, inlineIcons: { scale: 1.3, offsetY: 0.1 } };
+    s.texts = { ...s.texts, rules: "{T} : piochez." };
+    const rules = find(s, (l) => l.type === "text" && l.role === "text") as TextLayer;
+    expect(rules.symbolScale).toBeCloseTo(1.3);
+    expect(rules.symbolOffsetY).toBeCloseTo(0.1);
+  });
+});
+
+describe("réglage de l'illustration", () => {
+  it("déplace et agrandit l'image, pas le cadre", () => {
+    const img = { assetId: "art1", dataUrl: "data:image/png;base64,AA", meta: { id: "art1", name: "a.png", mime: "image/png", width: 100, height: 80, bytes: 2 } };
+    const s0: WizardState = { ...defaultWizardState(), art: { ...defaultWizardState().art, image: img } };
+    const s1: WizardState = { ...s0, adjust: { art: { dx: 0, dy: 2, scale: 1.1 } } };
+    const pick = (s: WizardState) => buildWizardCard(s).card.faces[0]!.layers;
+    const a0 = pick(s0).find((l) => l.type === "image" && l.role === "art") as Extract<Layer, { type: "image" }>;
+    const l1 = pick(s1);
+    const a1 = l1.find((l) => l.type === "image" && l.role === "art") as Extract<Layer, { type: "image" }>;
+    expect(a1.width).toBeCloseTo(a0.width * 1.1);
+    expect(a1.y + a1.height / 2 - (a0.y + a0.height / 2)).toBeCloseTo(mmToDoc(88) * 0.02);
+    expect(a1.crop).toEqual(a0.crop);
+    const z0 = pick(s0).find((l) => l.type !== "image" && l.role === "art")!;
+    const z1 = l1.find((l) => l.type !== "image" && l.role === "art")!;
+    expect(z1).toMatchObject({ x: (z0 as Extract<Layer, { type: "rect" }>).x, y: (z0 as Extract<Layer, { type: "rect" }>).y });
+  });
+});

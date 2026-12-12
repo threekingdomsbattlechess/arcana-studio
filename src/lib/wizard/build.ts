@@ -131,8 +131,39 @@ export interface WizardIcons {
   set: Record<string, WizardImage>;
 }
 
+/** Zones réglables à la main (étape Textes) */
+export const ADJUST_ZONES = {
+  title: "Titre",
+  mana: "Coût de mana",
+  type: "Ligne de type",
+  rules: "Texte des règles",
+  flavor: "Texte d'ambiance",
+  stats: "Force / Endurance (ou loyauté)",
+  signature: "Signature",
+  collector: "Infos de collection",
+  art: "Illustration (le cadre ne bouge pas)",
+} as const;
+export type AdjustKey = keyof typeof ADJUST_ZONES;
+
+export interface ZoneAdjust {
+  /** Décalage horizontal, en % de la largeur de la carte */
+  dx: number;
+  /** Décalage vertical, en % de la hauteur de la carte */
+  dy: number;
+  /** Taille (1 = normale) */
+  scale: number;
+  /** Alignement du texte (sans effet sur le coût de mana) */
+  align?: "left" | "center" | "right";
+}
+
+export const NO_ADJUST: ZoneAdjust = { dx: 0, dy: 0, scale: 1 };
+
 export interface WizardState {
   cardName: string;
+  /** Réglages manuels de position, taille et alignement par zone */
+  adjust?: Partial<Record<AdjustKey, ZoneAdjust>>;
+  /** Icônes dans les textes : taille et décalage vertical (fraction de la police) */
+  inlineIcons?: { scale: number; offsetY: number };
   icons?: WizardIcons;
   frame: WizardFrame;
   texts: WizardTexts;
@@ -409,6 +440,70 @@ function groupBounds(l: Layer): Box | null {
   if (!bs.length) return null;
   const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y));
   return { x: x + l.x, y: y + l.y, width: Math.max(...bs.map((b) => b.x + b.width)) - x, height: Math.max(...bs.map((b) => b.y + b.height)) - y };
+}
+
+function shiftLayer(l: Layer, dx: number, dy: number) {
+  l.x += dx;
+  l.y += dy;
+}
+
+/** Zones visées par un réglage. */
+function adjustTargets(layers: Layer[], key: AdjustKey): Layer[] {
+  const texts = (pred: (t: TextLayer) => boolean) => layers.filter((l): l is TextLayer => l.type === "text" && pred(l));
+  switch (key) {
+    case "mana": return layers.filter((l) => l.role === "mana");
+    case "art": return layers.filter((l) => l.type === "image" && l.role === "art");
+    case "rules": return texts((t) => t.role === "text");
+    case "stats": return texts((t) => t.role === "stats" || t.role === "loyalty");
+    case "collector": return texts((t) => t.name === "Infos de collection" || t.name === "Mention de collection");
+    default: return texts((t) => t.role === key);
+  }
+}
+
+export function applyAdjustments(layers: Layer[], state: Pick<WizardState, "adjust" | "inlineIcons">, W: number, H: number) {
+  for (const [key, a] of Object.entries(state.adjust ?? {}) as [AdjustKey, ZoneAdjust | undefined][]) {
+    if (!a) continue;
+    const k = Math.min(3, Math.max(0.3, a.scale || 1));
+    const dx = (a.dx / 100) * W, dy = (a.dy / 100) * H;
+    for (const l of adjustTargets(layers, key)) {
+      if (l.type === "group") {
+        const b = groupBounds(l);
+        if (b && k !== 1) {
+          // Mise à l'échelle autour du centre du groupe
+          const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+          l.x = cx * (1 - k) + k * l.x;
+          l.y = cy * (1 - k) + k * l.y;
+          l.scaleX *= k;
+          l.scaleY *= k;
+        }
+        shiftLayer(l, dx, dy);
+      } else if (l.type === "text") {
+        if (k !== 1 && key !== "rules" && key !== "flavor" && key !== "collector") {
+          // Ligne unique : la taille change autour du centre de la ligne, le texte reste à sa place
+          const lh = l.fontSize * l.lineHeight;
+          l.fontSize *= k;
+          l.y -= (l.fontSize * l.lineHeight - lh) / 2;
+        } else if (k !== 1) l.fontSize *= k;
+        if (a.align) l.align = a.align;
+        shiftLayer(l, dx, dy);
+      } else if (l.type === "image") {
+        // Illustration : la boîte de l'image grandit autour de son centre, le recadrage est conservé
+        const cx = l.x + l.width / 2, cy = l.y + l.height / 2;
+        l.width *= k;
+        l.height *= k;
+        l.x = cx - l.width / 2 + dx;
+        l.y = cy - l.height / 2 + dy;
+      }
+    }
+  }
+  const ii = state.inlineIcons;
+  if (ii && (ii.scale !== 1 || ii.offsetY !== 0)) {
+    walkLayers(layers, (l) => {
+      if (l.type !== "text" || !l.symbols) return;
+      l.symbolScale = Math.min(2, Math.max(0.4, ii.scale));
+      l.symbolOffsetY = Math.min(1, Math.max(-1, ii.offsetY));
+    });
+  }
 }
 
 /** Base de la carte (cadre choisi à l'étape 1) : calques et ressources éventuelles du cadre. */
@@ -695,6 +790,9 @@ export function buildWizardCard(state: WizardState): WizardResult {
       assetData[icon.assetId] = icon.dataUrl;
     }
   }
+
+  // Réglages manuels (étape Textes) : position, taille, alignement de chaque zone
+  applyAdjustments(layers, state, W, H);
 
   face.layers = layers;
 

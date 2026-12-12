@@ -137,7 +137,7 @@ function leafBody(ctx: Ctx, l: Exclude<Layer, { type: "group" }>): string {
             if (it.kind === "text") parts.push(`<text x="${n(it.x)}" y="${n(cy)}" ${attrs}>${esc(it.text)}</text>`);
             else {
               const src = ctx.assets[l.symbols?.[it.code] ?? ""];
-              if (src) parts.push(`<image href="${esc(src)}" x="${n(it.x)}" y="${n(cy - r.symbolSize / 2)}" width="${n(r.symbolSize)}" height="${n(r.symbolSize)}" preserveAspectRatio="xMidYMid meet"/>`);
+              if (src) parts.push(`<image href="${esc(src)}" x="${n(it.x)}" y="${n(cy - r.symbolSize / 2 + (l.symbolOffsetY ?? 0) * l.fontSize)}" width="${n(r.symbolSize)}" height="${n(r.symbolSize)}" preserveAspectRatio="xMidYMid meet"/>`);
             }
           }
         }
