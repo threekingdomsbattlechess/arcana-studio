@@ -111,6 +111,8 @@ const textSchema = z.object({
   stroke: strokeSchema,
   autoHeight: z.boolean(),
   symbols: z.record(z.string().min(1).max(16), z.string().min(1).max(200)).optional(),
+  symbolScale: finite.min(0.4).max(2).optional(),
+  symbolOffsetY: finite.min(-1).max(1).optional(),
 });
 const imageSchema = z.object({
   ...box,

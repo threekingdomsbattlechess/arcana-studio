@@ -15,6 +15,8 @@ export interface RichTextOptions {
   has: (code: string) => boolean;
   /** Largeur d'un morceau de texte sans retour à la ligne */
   measure: (s: string) => number;
+  /** Taille des icônes (1 = normale) */
+  symbolScale?: number;
 }
 
 export type RichItem = { kind: "text"; text: string; x: number; width: number } | { kind: "sym"; code: string; x: number; width: number };
@@ -33,7 +35,7 @@ type Piece = { kind: "text"; text: string } | { kind: "sym"; code: string };
 type Word = { pieces: Piece[]; width: number };
 
 export function layoutRichText(o: RichTextOptions): { lines: RichLine[]; height: number; symbolSize: number } {
-  const size = o.fontSize * SYMBOL_SCALE;
+  const size = o.fontSize * SYMBOL_SCALE * Math.min(2, Math.max(0.4, o.symbolScale ?? 1));
   const symW = size + o.fontSize * 0.08;
   const maxW = Math.max(1, o.width - 2 * o.padding);
   const lh = o.fontSize * o.lineHeight;
