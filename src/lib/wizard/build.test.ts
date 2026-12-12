@@ -134,3 +134,29 @@ describe("carte construite à partir d'un cadre (bibliothèque ou communauté)",
     expect(projectSchema.safeParse(createProject("x", card)).success).toBe(true);
   });
 });
+
+describe("import d'un cadre en image", () => {
+  it("trouve la fenêtre transparente et ignore les coins transparents", async () => {
+    const { findTransparentWindow, framePayloadFromImage } = await import("./importFrame");
+    const w = 50, h = 70;
+    const a = new Uint8Array(w * h).fill(255);
+    a[0] = 0; a[w - 1] = 0; // coins
+    for (let y = 10; y < 40; y++) for (let x = 5; x < 45; x++) a[y * w + x] = 0;
+    const win = findTransparentWindow(a, w, h)!;
+    expect(win).toEqual({ x: 4 / w, y: 9 / h, width: 42 / w, height: 32 / h });
+    expect(findTransparentWindow(new Uint8Array(w * h).fill(255), w, h)).toBeNull();
+
+    const payload = framePayloadFromImage(meta("a_f", 500, 700), "data:image/png;base64,AAAA", win);
+    const s = defaultWizardState();
+    s.frame = { kind: "frame", origin: "import", name: "cadre.png", payload };
+    s.art.image = { assetId: "a_art", dataUrl: "data:image/png;base64,BBBB", meta: meta("a_art") };
+    const { card, assets } = buildWizardCard(s);
+    const ls = card.faces[0]!.layers;
+    const art = ls.find((l) => l.type === "image" && l.role === "art")!;
+    const frame = ls.find((l) => l.type === "group")!;
+    expect(ls.indexOf(art)).toBeLessThan(ls.indexOf(frame));
+    expect(art.x).toBeCloseTo(win.x * mmToDoc(63));
+    expect(Object.keys(assets).sort()).toEqual(["a_art", "a_f"]);
+    expect(projectSchema.safeParse(createProject("x", card)).success).toBe(true);
+  });
+});

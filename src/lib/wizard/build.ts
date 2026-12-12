@@ -19,7 +19,7 @@ import { buildCardFromFrame } from "../templates/fromFrame";
 export type WizardFrame =
   | { kind: "template"; typeId: string; styleId: string }
   /** Cadre de la bibliothèque personnelle ou de la communauté (copie des données éditables) */
-  | { kind: "frame"; origin: "library" | "community"; name: string; payload: FramePayload; communityId?: string };
+  | { kind: "frame"; origin: "library" | "community" | "import"; name: string; payload: FramePayload; communityId?: string };
 
 export interface WizardTexts {
   mana: string;

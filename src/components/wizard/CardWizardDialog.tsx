@@ -11,7 +11,10 @@ import { Button, Slider, Toggle, cx } from "../ui/primitives";
 import { faceThumbnail } from "../canvas/offscreen";
 import { CARD_TYPES } from "@/lib/templates/cardTypes";
 import { STYLES } from "@/lib/templates/styles";
-import { ACCEPT_ATTR } from "@/lib/assets/import";
+import { ACCEPT_ATTR, loadImage } from "@/lib/assets/import";
+import { parseItemFile } from "@/lib/library/types";
+import { findTransparentWindow, framePayloadFromImage } from "@/lib/wizard/importFrame";
+import { framePreview } from "@/store/library-actions";
 import * as lib from "@/lib/library/store";
 import type { FramePayload, LibraryItem } from "@/lib/library/types";
 import { api, previewUrl } from "@/lib/community/client";
@@ -112,7 +115,7 @@ function Preview({ state }: { state: WizardState }) {
 /* ------------------------------------------------------------------ */
 
 function FrameStep({ state, update }: { state: WizardState; update: (f: (s: WizardState) => void) => void }) {
-  const [source, setSource] = useState<"template" | "library" | "community">(state.frame.kind === "frame" ? state.frame.origin : "template");
+  const [source, setSource] = useState<"template" | "library" | "community" | "import">(state.frame.kind === "frame" ? state.frame.origin : "template");
   const communityConfigured = useCommunity((s) => s.status?.configured ?? false);
   const [items, setItems] = useState<LibraryItem[] | null>(null);
   const [community, setCommunity] = useState<FrameSummary[] | null>(null);
@@ -150,8 +153,8 @@ function FrameStep({ state, update }: { state: WizardState; update: (f: (s: Wiza
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-[var(--muted)]">Choisissez le cadre de la carte : un modèle original, un cadre de votre bibliothèque ou un cadre validé par la communauté.</p>
-      <Tabs value={source} onChange={setSource} testId="wizard-source" options={[{ value: "template", label: "Modèles originaux" }, { value: "library", label: "Ma bibliothèque" }, { value: "community", label: "Communauté" }]} />
+      <p className="text-xs text-[var(--muted)]">Choisissez le cadre de la carte : un modèle original, un cadre de votre bibliothèque, un cadre validé par la communauté, ou importez le vôtre.</p>
+      <Tabs value={source} onChange={setSource} testId="wizard-source" options={[{ value: "template", label: "Modèles originaux" }, { value: "library", label: "Ma bibliothèque" }, { value: "community", label: "Communauté" }, { value: "import", label: "Importer" }]} />
       {source === "template" && (
         <div className="space-y-3">
           <Field label="Famille de carte">
@@ -230,8 +233,82 @@ function FrameStep({ state, update }: { state: WizardState; update: (f: (s: Wiza
           )}
         </div>
       )}
-      {fr.kind === "frame" && <p className="text-xs" data-testid="wizard-frame-chosen">Cadre choisi : <strong>{fr.name}</strong>{fr.origin === "community" ? " (communauté)" : " (bibliothèque)"}</p>}
+      {source === "import" && <ImportFrame onFrame={(name, payload) => update((s) => { s.frame = { kind: "frame", origin: "import", name, payload }; })} />}
+      {fr.kind === "frame" && <p className="text-xs" data-testid="wizard-frame-chosen">Cadre choisi : <strong>{fr.name}</strong>{fr.origin === "community" ? " (communauté)" : fr.origin === "import" ? " (importé)" : " (bibliothèque)"}</p>}
       {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
+    </div>
+  );
+}
+
+/** Import d'un cadre : image (fenêtre transparente détectée) ou fichier de cadre Arcana. */
+function ImportFrame({ onFrame }: { onFrame: (name: string, payload: FramePayload) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [save, setSave] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const [info, setInfo] = useState<{ text: string; warn: boolean } | null>(null);
+  const take = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true);
+    setInfo(null);
+    try {
+      let name = f.name.replace(/\.(arcana-frame\.json|json|png|jpe?g|webp|svg)$/i, "").slice(0, 120) || "Cadre importé";
+      let payload: FramePayload;
+      const notes: string[] = [];
+      let warn = false;
+      if (/\.json$/i.test(f.name)) {
+        const item = parseItemFile(await f.text());
+        if (item.payload.kind !== "frame") throw new Error("Ce fichier n'est pas un cadre (c'est une ressource d'un autre type).");
+        payload = item.payload.data;
+        name = item.name;
+        notes.push("Fichier de cadre importé : ses zones (titre, type, capacités…) sont utilisées.");
+      } else {
+        const img = await wizardImageFromFile(f);
+        const el = await loadImage(img.dataUrl);
+        const w = 240, h = Math.max(1, Math.round((w * img.meta.height) / Math.max(1, img.meta.width)));
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext("2d")!;
+        ctx.drawImage(el, 0, 0, w, h);
+        const data = ctx.getImageData(0, 0, w, h).data;
+        const alpha = new Uint8Array(w * h);
+        for (let i = 0; i < w * h; i++) alpha[i] = data[i * 4 + 3]!;
+        const win = findTransparentWindow(alpha, w, h);
+        payload = framePayloadFromImage(img.meta, img.dataUrl, win);
+        if (win) notes.push("Fenêtre transparente détectée : l'illustration sera placée dessous.");
+        else {
+          warn = true;
+          notes.push("Aucune fenêtre transparente détectée : l'illustration serait cachée par le cadre. Utilisez un PNG dont la fenêtre d'illustration est transparente.");
+        }
+        const ratio = img.meta.width / img.meta.height;
+        if (Math.abs(ratio - 63 / 88) > 0.04) {
+          warn = true;
+          notes.push(`Proportions de l'image (${img.meta.width} × ${img.meta.height}) différentes d'une carte 63 × 88 mm : le cadre est étiré.`);
+        }
+      }
+      onFrame(name, payload);
+      if (save) {
+        const thumbnail = await framePreview(payload, 240).catch(() => undefined);
+        await lib.createItem({ name, payload: { kind: "frame", data: payload }, tags: ["importé"], thumbnail });
+        notes.push("Cadre ajouté à votre bibliothèque.");
+      }
+      setInfo({ text: notes.join(" "), warn });
+    } catch (e) {
+      setInfo({ text: e instanceof Error ? e.message : String(e), warn: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2">
+      <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); void take(e.dataTransfer.files[0]); }} className={cx("flex flex-col items-center gap-2 rounded-lg border border-dashed p-4 text-xs", drag ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)]")}>
+        <Button size="sm" disabled={busy} onClick={() => ref.current?.click()}>{busy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} Importer un cadre</Button>
+        <span className="text-center text-[11px] text-[var(--muted)]">Image PNG, WebP ou SVG (fenêtre d'illustration transparente), ou fichier de cadre Arcana (.arcana-frame.json). Glisser-déposer possible.</span>
+      </div>
+      <input ref={ref} type="file" hidden accept={`${ACCEPT_ATTR},.json`} data-testid="wizard-frame-file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void take(f); }} />
+      <Toggle label="Enregistrer aussi le cadre dans ma bibliothèque" checked={save} onChange={setSave} testId="wizard-frame-save" />
+      {info && <p className={cx("text-xs", info.warn ? "text-[var(--warning,#e0a030)]" : "text-[var(--muted)]")} data-testid="wizard-frame-import-info">{info.text}</p>}
     </div>
   );
 }
