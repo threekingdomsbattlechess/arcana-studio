@@ -209,3 +209,62 @@ test("pas à pas : importer un cadre en image (fenêtre transparente détectée)
   await page.getByTestId("library-tab-frame").click();
   await expect(page.getByTestId("library-item-mon-cadre")).toBeVisible();
 });
+
+test("pas à pas : importer un cadre en plusieurs calques (archive ZIP)", async ({ page }) => {
+  const { PNG } = await import("pngjs");
+  const { zipSync } = await import("fflate");
+  const W = 150, H = 210;
+  const layer = (paint: (x: number, y: number) => [number, number, number, number] | null) => {
+    const p = new PNG({ width: W, height: H });
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const c = paint(x, y) ?? [0, 0, 0, 0];
+      p.data.set(c, (W * y + x) * 4);
+    }
+    return new Uint8Array(PNG.sync.write(p));
+  };
+  const inArt = (x: number, y: number) => x >= 15 && x < 135 && y >= 45 && y < 130;
+  const zip = zipSync({
+    "calques/01_bordure.png": layer((x, y) => (inArt(x, y) ? null : [20, 20, 30, 255])),
+    "calques/04_cartouche_nom.png": layer((x, y) => (x >= 10 && x < 140 && y >= 12 && y < 36 ? [250, 240, 235, 255] : null)),
+    "calques/05_texte_nom.png": layer((x, y) => (x >= 15 && x < 70 && y >= 20 && y < 28 ? [0, 0, 0, 255] : null)),
+    "calques/12_illustration.png": layer(() => null),
+    "calques/17_symbole_edition.png": layer((x, y) => (x >= 120 && x < 132 && y >= 140 && y < 152 ? [200, 150, 250, 255] : null)),
+    "__MACOSX/._01_bordure.png": new Uint8Array([1, 2, 3]),
+  });
+  await page.goto("/");
+  await page.getByTestId("start-wizard").click();
+  await page.getByTestId("wizard-source-import").click();
+  await page.getByTestId("wizard-frame-file").setInputFiles({ name: "Mes calques.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
+  const info = page.getByTestId("wizard-frame-import-info");
+  await expect(info).toContainText("4 calque(s) importé(s)");
+  await expect(info).toContainText("titre, illustration, symbole d'extension");
+  await expect(info).toContainText("05_texte_nom");
+  await page.getByTestId("wizard-step-texts").click();
+  await page.getByTestId("wizard-title").fill("Titre en calques");
+  await page.getByTestId("wizard-step-art").click();
+  await page.getByTestId("wizard-art-file").setInputFiles({ name: "art.png", mimeType: "image/png", buffer: makeTestPng() });
+  await expect(page.getByTestId("wizard-art-controls")).toBeVisible();
+  await page.getByTestId("wizard-finish").click();
+  await expect(page.getByTestId("card-wizard")).toHaveCount(0);
+
+  const { project } = await readProject(page);
+  const layers = project.cards[0]!.faces[0]!.layers;
+  const frame = layers.find((l) => l.type === "group")!;
+  const children = frame.children as AnyLayer[];
+  expect(children.filter((l) => l.type === "image").map((l) => l.name)).toEqual(["01_bordure", "04_cartouche_nom", "05_texte_nom (texte d'exemple masqué)", "17_symbole_edition"]);
+  // Calque recadré sur son contenu, à sa place sur la carte
+  const cart = children.find((l) => l.name === "04_cartouche_nom")!;
+  expect(cart.x).toBeCloseTo((10 / W) * CARD_W, 0);
+  expect(cart.width).toBeCloseTo((130 / W) * CARD_W, 0);
+  expect(children.find((l) => l.name.startsWith("05_texte_nom"))!.visible).toBe(false);
+  // Symbole du cadre conservé par défaut
+  expect(children.find((l) => l.name === "17_symbole_edition")!.visible).toBe(true);
+  // Vrai titre modifiable dans le cartouche, illustration sous le cadre
+  const title = layers.find((l) => l.type === "text" && l.role === "title")!;
+  expect(title.text).toBe("Titre en calques");
+  expect(title.y).toBeGreaterThan((12 / H) * CARD_H);
+  expect(title.y).toBeLessThan((36 / H) * CARD_H);
+  const art = layers.find((l) => l.type === "image" && l.role === "art")!;
+  expect(layers.indexOf(art)).toBeLessThan(layers.indexOf(frame));
+  expect(Math.abs(art.x - (15 / W) * CARD_W)).toBeLessThan(12);
+});

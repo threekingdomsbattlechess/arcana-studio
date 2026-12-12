@@ -5,6 +5,7 @@
  */
 import { createCard, createEllipse, createGroup, createImage, createPolygon, createRect, createStar, createText, defaultStroke, solid } from "../document/factory";
 import { newId } from "../document/ids";
+import { walkLayers } from "../document/tree";
 import type { AssetMeta, Card, Layer, LayerRole, Paint, TextLayer } from "../document/types";
 import { mmToDoc } from "../geometry/units";
 import type { FramePayload } from "../library/types";
@@ -457,13 +458,26 @@ export function buildWizardCard(state: WizardState): WizardResult {
   /* --- Étape 4 : symbole d'extension --- */
   const oldSym = layers.find((l) => l.role === "rarity");
   const typeLayer = firstText("type");
-  const sb = oldSym ? groupBounds(oldSym) : null;
+  let sb = oldSym ? groupBounds(oldSym) : null;
+  // Symbole fourni par le cadre (dans son groupe) : remplacé par celui de l'étape 4, sinon conservé
+  if (!oldSym && fromFrame) {
+    let inner: Layer | null = null;
+    walkLayers(layers, (l) => { if (!inner && l.role === "rarity" && l.type !== "group") inner = l; });
+    if (inner) {
+      if (state.symbol.mode === "none") sb = null;
+      else {
+        sb = boxOf(inner);
+        (inner as Layer).visible = false;
+      }
+    }
+  }
   let symBox: Box | null = sb;
+  const frameKeepsSymbol = fromFrame && !oldSym && !sb && state.symbol.mode === "none";
   if (!symBox && typeLayer) {
     const s = typeLayer.fontSize * 1.35;
     symBox = { x: typeLayer.x + typeLayer.width - s, y: typeLayer.y + (typeLayer.fontSize * typeLayer.lineHeight - s) / 2, width: s, height: s };
   }
-  if (symBox) {
+  if (symBox && !frameKeepsSymbol) {
     const symIdx = oldSym ? layers.indexOf(oldSym) : layers.length;
     layers = layers.filter((l) => l !== oldSym);
     const sym = buildSetSymbol(state.symbol, state.collector.rarity, state.collector.setCode, symBox);
