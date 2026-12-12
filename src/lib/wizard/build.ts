@@ -12,17 +12,25 @@ import type { FramePayload } from "../library/types";
 import { buildTemplate } from "../templates/build";
 import { getCardType } from "../templates/cardTypes";
 import { buildCardFromFrame } from "../templates/fromFrame";
+import { applyFrameEffects, type FrameEffect } from "../templates/effects";
+import { getStyle } from "../templates/styles";
+import { getShape } from "../shapes/catalog";
+import { instantiateShape } from "../shapes/instantiate";
 
 /* ------------------------------------------------------------------ */
 /* État de l'assistant                                                  */
 /* ------------------------------------------------------------------ */
 
 export type WizardFrame =
-  | { kind: "template"; typeId: string; styleId: string }
+  | { kind: "template"; typeId: string; styleId: string; effects?: FrameEffect[]; printMargin?: boolean }
   /** Cadre de la bibliothèque personnelle ou de la communauté (copie des données éditables) */
   | { kind: "frame"; origin: "library" | "community" | "import"; name: string; payload: FramePayload; communityId?: string };
 
 export interface WizardTexts {
+  /** Surnom affiché à la place du titre (le vrai nom passe en petit dessous) */
+  nickname: string;
+  /** Tampon de date (cartes promotionnelles) */
+  dateStamp: string;
   mana: string;
   title: string;
   type: string;
@@ -38,8 +46,20 @@ export interface WizardImage {
   meta: AssetMeta;
 }
 
+export interface WizardTextOptions {
+  /** Taille du texte des règles et d'ambiance (1 = normale) */
+  rulesScale: number;
+  /** Retire les textes de rappel entre parenthèses */
+  hideReminder: boolean;
+}
+
 export interface WizardArt {
   image: WizardImage | null;
+  /** Rotation en degrés */
+  rotation: number;
+  /** Noir et blanc (l'image d'origine est conservée pour revenir en couleur) */
+  grayscale: boolean;
+  original: WizardImage | null;
   /** 1 = l'image couvre exactement la fenêtre ; au-delà, zoom */
   zoom: number;
   /** Décalage -1..1 dans la marge disponible après zoom (gauche/haut → droite/bas) */
@@ -64,6 +84,23 @@ export interface WizardSetSymbol {
   image: WizardImage | null;
   /** Échelle 0.5..2 */
   scale: number;
+  /** Décalage -1..1 (en tailles de symbole) */
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface WizardWatermark {
+  mode: "none" | "shape" | "letters" | "image";
+  shapeId: string;
+  letters: string;
+  image: WizardImage | null;
+  /** Couleur gauche et droite (identiques = une seule couleur) */
+  colorLeft: string;
+  colorRight: string;
+  opacity: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
 }
 
 export interface WizardCollector {
@@ -77,6 +114,12 @@ export interface WizardCollector {
   year: string;
   /** Texte libre à droite (mention, copyright de l'auteur…) */
   note: string;
+  /** Nom de l'artiste (nouveau style) */
+  artist: string;
+  /** Nouveau style : « R 0042 » puis « ARC • FR ✒ Artiste » */
+  newStyle: boolean;
+  /** Numéro de série (ex. 042/500), en pastille sur l'illustration */
+  serial: string;
   /** auto : couleur prévue par le modèle, sinon clair cerné de noir */
   textColor: "auto" | "light" | "dark";
 }
@@ -85,8 +128,10 @@ export interface WizardState {
   cardName: string;
   frame: WizardFrame;
   texts: WizardTexts;
+  textOptions: WizardTextOptions;
   art: WizardArt;
   symbol: WizardSetSymbol;
+  watermark: WizardWatermark;
   collector: WizardCollector;
 }
 
@@ -94,11 +139,13 @@ export function defaultWizardState(): WizardState {
   const t = getCardType("creature");
   return {
     cardName: "",
-    frame: { kind: "template", typeId: "creature", styleId: "fantasy" },
-    texts: { mana: "2W", title: "Nom de la carte", type: t.typeLine, rules: t.rules, flavor: "", stats: "2/2", signature: "Illustration : Votre nom" },
-    art: { image: null, zoom: 1, offsetX: 0, offsetY: 0 },
-    symbol: { mode: "generated", shape: "hexagon", letters: "", image: null, scale: 1 },
-    collector: { enabled: true, number: "001", total: "250", rarity: "rare", setCode: "ARC", setName: "", language: "FR", year: String(new Date().getFullYear()), note: "", textColor: "auto" },
+    frame: { kind: "template", typeId: "creature", styleId: "classic:W:black:modern" },
+    texts: { nickname: "", dateStamp: "", mana: "2W", title: "Nom de la carte", type: t.typeLine, rules: t.rules, flavor: "", stats: "2/2", signature: "Illustration : Votre nom" },
+    textOptions: { rulesScale: 1, hideReminder: false },
+    art: { image: null, zoom: 1, offsetX: 0, offsetY: 0, rotation: 0, grayscale: false, original: null },
+    symbol: { mode: "generated", shape: "hexagon", letters: "", image: null, scale: 1, offsetX: 0, offsetY: 0 },
+    watermark: { mode: "none", shapeId: "", letters: "", image: null, colorLeft: "#000000", colorRight: "#000000", opacity: 0.18, scale: 1, offsetX: 0, offsetY: 0 },
+    collector: { enabled: true, number: "001", total: "250", rarity: "rare", setCode: "ARC", setName: "", language: "FR", year: String(new Date().getFullYear()), note: "", artist: "", newStyle: false, serial: "", textColor: "auto" },
   };
 }
 
@@ -110,7 +157,7 @@ export function textsForType(typeId: string, previous: WizardTexts): WizardTexts
     mana: t.manaCost ? previous.mana || "2W" : "",
     type: t.typeLine,
     rules: t.rules,
-    stats: t.stats === "pt" ? previous.stats || "2/2" : t.stats === "loyalty" ? "4" : "",
+    stats: t.stats === "pt" ? (/\d\s*\/\s*\d/.test(previous.stats) ? previous.stats : "2/2") : t.stats === "loyalty" ? (t.layout === "battle" ? "5" : "4") : "",
   };
 }
 
@@ -263,6 +310,48 @@ export function buildSetSymbol(sym: WizardSetSymbol, rarity: Rarity, setCode: st
 }
 
 /* ------------------------------------------------------------------ */
+/* Filigrane                                                            */
+/* ------------------------------------------------------------------ */
+
+export function buildWatermark(w: WizardWatermark, rules: Box, zone?: Box): Layer | null {
+  if (w.mode === "none") return null;
+  const area = zone ?? rules;
+  const size = Math.min(area.width, area.height) * 0.8 * Math.min(2, Math.max(0.3, w.scale || 1));
+  const x = area.x + (area.width - size) / 2 + (w.offsetX || 0) * area.width * 0.5;
+  const y = area.y + (area.height - size) / 2 + (w.offsetY || 0) * area.height * 0.5;
+  const fill: Paint = w.colorLeft.toLowerCase() === w.colorRight.toLowerCase()
+    ? solid(w.colorLeft)
+    : { kind: "linear", angle: 0, stops: [{ offset: 0, color: w.colorLeft }, { offset: 0.499, color: w.colorLeft }, { offset: 0.5, color: w.colorRight }, { offset: 1, color: w.colorRight }] };
+  let g: Layer | null = null;
+  if (w.mode === "image" && w.image) {
+    const { width: iw, height: ih } = w.image.meta;
+    const k = Math.min(size / Math.max(1, iw), size / Math.max(1, ih));
+    g = createImage({ assetId: w.image.assetId, name: "Filigrane", x: x + (size - iw * k) / 2, y: y + (size - ih * k) / 2, width: iw * k, height: ih * k });
+  } else if (w.mode === "letters" && w.letters.trim()) {
+    const txt = w.letters.trim().slice(0, 4).toUpperCase();
+    const fs = size / Math.max(1.2, txt.length * 0.62);
+    g = createText({ name: "Filigrane", text: txt, x: area.x, y: y + (size - fs * 1.2) / 2, width: area.width, fontSize: fs, align: "center", bold: true, fontFamily: "Georgia", fill });
+  } else if (w.mode === "shape") {
+    const def = getShape(w.shapeId);
+    if (!def) return null;
+    const grp = instantiateShape(def, { x, y, width: size, height: size / Math.max(0.2, def.aspect) > size ? size : size / Math.max(0.2, def.aspect) }, { main: w.colorLeft, accent: w.colorRight, dark: w.colorLeft, light: w.colorRight }, "");
+    // Une seule teinte (ou deux moitiés) : toutes les primitives prennent la couleur du filigrane
+    const recolor = (l: Layer) => {
+      if (l.type === "group") return l.children.forEach(recolor);
+      if ("fill" in l && l.fill.kind !== "none" && l.blendMode !== "destination-out") (l as { fill: Paint }).fill = fill;
+      if ("stroke" in l && l.stroke.enabled) l.stroke = { ...l.stroke, color: w.colorLeft };
+    };
+    recolor(grp);
+    grp.name = "Filigrane";
+    g = grp;
+  }
+  if (!g) return null;
+  g.opacity = Math.min(1, Math.max(0.03, w.opacity));
+  g.role = "";
+  return g;
+}
+
+/* ------------------------------------------------------------------ */
 /* Illustration                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -284,7 +373,7 @@ export function artCrop(srcW: number, srcH: number, boxW: number, boxH: number, 
 /* Construction de la carte                                             */
 /* ------------------------------------------------------------------ */
 
-const TEXT_ROLES: Record<Exclude<keyof WizardTexts, "mana">, LayerRole> = {
+const TEXT_ROLES: Record<Exclude<keyof WizardTexts, "mana" | "nickname" | "dateStamp">, LayerRole> = {
   title: "title",
   type: "type",
   rules: "text",
@@ -317,11 +406,21 @@ function baseCard(state: WizardState): { card: Card; assets: Record<string, Asse
     if (state.frame.communityId) card.metadata.communityFrameId = state.frame.communityId;
     return { card, assets: { ...f.assets }, assetData: { ...f.assetData } };
   }
-  const built = buildTemplate(state.frame.typeId, state.frame.styleId, 63, 88);
-  const card = createCard({ name, background: built.background });
-  card.faces[0]!.layers = built.front;
-  card.metadata = { cardType: state.frame.typeId };
-  if (built.back) card.faces.push({ id: newId("f"), label: "Verso", background: built.background, layers: built.back, guides: [] });
+  const t = getCardType(state.frame.typeId);
+  const [wMm, hMm] = t.landscape ? [88, 63] : [63, 88];
+  const built = buildTemplate(state.frame.typeId, state.frame.styleId, wMm, hMm);
+  const card = createCard({ name, background: built.background, widthMm: wMm, heightMm: hMm });
+  const effects = state.frame.effects ?? [];
+  const style = getStyle(state.frame.styleId);
+  card.faces[0]!.layers = applyFrameEffects(built.front, effects, mmToDoc(wMm), mmToDoc(hMm), style);
+  if (effects.includes("fullart") || effects.includes("devoid")) card.faces[0]!.background = style.art;
+  if (state.frame.printMargin) {
+    // Marge d'impression de 1/8 de pouce (3,175 mm) : fond perdu noir autour de la carte
+    card.bleedMm = 3.175;
+    card.metadata.printMargin = "1";
+  }
+  if (built.back) card.faces.push({ id: newId("f"), label: "Verso", background: built.background, layers: applyFrameEffects(built.back, effects.filter((e) => e !== "legendary"), mmToDoc(wMm), mmToDoc(hMm), style), guides: [] });
+  card.metadata = { ...card.metadata, cardType: state.frame.typeId, ...(effects.length ? { frameEffects: effects.join(",") } : {}) };
   return { card, assets: {}, assetData: {} };
 }
 
@@ -375,7 +474,12 @@ export function buildWizardCard(state: WizardState): WizardResult {
 
   for (const key of Object.keys(TEXT_ROLES) as (keyof typeof TEXT_ROLES)[]) {
     let role = TEXT_ROLES[key];
-    const value = state.texts[key].trim();
+    let value = state.texts[key].trim();
+    // « Sans texte » : pas de règles ni d'ambiance
+    if ((key === "rules" || key === "flavor") && state.frame.kind === "template" && state.frame.effects?.includes("textless")) value = "";
+    if (key === "rules" && state.textOptions.hideReminder) value = value.replace(/[ \t]*\([^()]*\)/g, "").replace(/\n{3,}/g, "\n\n").trim();
+    // Surnom : il prend la place du titre, le vrai nom est rappelé en petit
+    if (key === "title" && state.texts.nickname.trim()) value = state.texts.nickname.trim();
     // Planeswalker : la statistique est la loyauté
     if (key === "stats" && !firstText("stats") && firstText("loyalty")) role = "loyalty";
     const existing = firstText(role);
@@ -437,6 +541,10 @@ export function buildWizardCard(state: WizardState): WizardResult {
     }
   }
 
+  // Taille du texte des règles et d'ambiance
+  const k = Math.min(1.6, Math.max(0.6, state.textOptions.rulesScale || 1));
+  if (k !== 1) for (const l of layers) if (isText(l) && (l.role === "text" || l.role === "flavor")) l.fontSize *= k;
+
   /* --- Étape 3 : illustration --- */
   const art = state.art.image;
   if (art) {
@@ -450,9 +558,43 @@ export function buildWizardCard(state: WizardState): WizardResult {
       img.rotation = zone.rotation;
       if (zone.type === "rect") img.cornerRadius = zone.cornerRadius;
     }
+    img.rotation += state.art.rotation || 0;
     layers.splice(zi >= 0 ? zi + 1 : 0, 0, img);
     assets[art.assetId] = art.meta;
     assetData[art.assetId] = art.dataUrl;
+  }
+
+  // Petits textes posés sur l'illustration : nom d'origine (surnom), tampon de date, numéro de série
+  const artZone = layers.find((l) => l.role === "art" && l.type !== "group" && l.type !== "text") as (Layer & Box) | undefined;
+  const ab: Box = artZone ? { x: artZone.x, y: artZone.y, width: artZone.width, height: artZone.height } : { x: m, y: H * 0.12, width: W - 2 * m, height: H * 0.44 };
+  const overlay = (name: string, value: string, x: number, y: number, w: number, size: number, align: "left" | "right" = "left", italic = false) => {
+    const t = createText({ name, text: value, x, y, width: w, fontSize: size, align, italic, bold: !italic, fontFamily: "Arial", fill: solid("#FFFFFF"), stroke: defaultStroke(true, "#000000", Math.max(1, size * 0.12)) });
+    layers.push(t);
+    return t;
+  };
+  if (state.texts.nickname.trim() && state.texts.title.trim()) overlay("Nom d'origine", state.texts.title.trim(), ab.x + ab.width * 0.03, ab.y + H * 0.008, ab.width * 0.94, H * 0.02, "left", true);
+  if (state.texts.dateStamp.trim()) overlay("Tampon de date", state.texts.dateStamp.trim(), ab.x + ab.width * 0.4, ab.y + ab.height - H * 0.03, ab.width * 0.57, H * 0.019, "right");
+  if (state.collector.serial.trim()) {
+    const size = H * 0.017;
+    const bw = W * 0.2, bh = size * 1.7;
+    const bx = ab.x + ab.width * 0.03, by = ab.y + ab.height - bh - H * 0.008;
+    const badge = createRect({ name: "Pastille du numéro de série", x: bx, y: by, width: bw, height: bh, fill: rarityPaint(state.collector.rarity), cornerRadius: bh / 2, stroke: defaultStroke(true, "#141414", Math.max(1, size * 0.08)) });
+    const txt = createText({ name: "Numéro de série", text: state.collector.serial.trim().slice(0, 20), x: bx, y: by + (bh - size * 1.2) / 2, width: bw, fontSize: size, align: "center", bold: true, fontFamily: "Arial", fill: solid(state.collector.rarity === "common" ? "#FFFFFF" : "#141414") });
+    const g = createGroup([badge, txt], "Numéro de série");
+    layers.push(g);
+  }
+
+  /* --- Filigrane : au-dessus de l'encadré des capacités, sous les textes --- */
+  const wm = buildWatermark(state.watermark, rulesBox, layers.find((l) => isShape(l) && l.role === "text") as (Layer & Box) | undefined);
+  if (wm) {
+    const anchor = layers.find((l) => isShape(l) && l.role === "text") ?? layers.find((l) => l.type === "group" && l.name.startsWith("Cadre"));
+    const ti = layers.findIndex((l) => isText(l) && (l.role === "text" || l.role === "flavor"));
+    const idx = anchor ? layers.indexOf(anchor) + 1 : ti >= 0 ? ti : layers.length;
+    layers.splice(idx, 0, wm);
+    if (state.watermark.mode === "image" && state.watermark.image) {
+      assets[state.watermark.image.assetId] = state.watermark.image.meta;
+      assetData[state.watermark.image.assetId] = state.watermark.image.dataUrl;
+    }
   }
 
   /* --- Étape 4 : symbole d'extension --- */
@@ -482,6 +624,9 @@ export function buildWizardCard(state: WizardState): WizardResult {
     layers = layers.filter((l) => l !== oldSym);
     const sym = buildSetSymbol(state.symbol, state.collector.rarity, state.collector.setCode, symBox);
     if (sym) {
+      const dx = (state.symbol.offsetX || 0) * symBox.height, dy = (state.symbol.offsetY || 0) * symBox.height;
+      sym.x += dx;
+      sym.y += dy;
       layers.splice(symIdx, 0, sym);
       if (state.symbol.mode === "image" && state.symbol.image) {
         assets[state.symbol.image.assetId] = state.symbol.image.meta;
@@ -497,11 +642,16 @@ export function buildWizardCard(state: WizardState): WizardResult {
   layers = layers.filter((l) => l !== oldInfo);
   if (c.enabled) {
     const num = [c.number.trim(), c.total.trim()].filter(Boolean).join("/");
-    const line1 = [num, RARITY_LETTERS[c.rarity]].filter(Boolean).join(" ");
-    const line2 = [c.setCode.trim().toUpperCase(), c.language.trim().toUpperCase()].filter(Boolean).join(" · ");
+    const artist = c.artist.trim();
+    const line1 = c.newStyle
+      ? [RARITY_LETTERS[c.rarity], c.number.trim() ? c.number.trim().padStart(4, "0") : ""].filter(Boolean).join(" ")
+      : [num, RARITY_LETTERS[c.rarity]].filter(Boolean).join(" ");
+    const line2 = c.newStyle
+      ? [[c.setCode.trim().toUpperCase(), c.language.trim().toUpperCase()].filter(Boolean).join(" • "), artist ? `✒ ${artist}` : ""].filter(Boolean).join("  ")
+      : [c.setCode.trim().toUpperCase(), c.language.trim().toUpperCase()].filter(Boolean).join(" · ");
     const text = [line1, line2].filter(Boolean).join("\n");
     const x = oldInfo ? oldInfo.x : m;
-    const t = createText({ name: "Infos de collection", text, x, y: footTop, width: W * 0.34, fontSize: footSize, lineHeight: 1.15, fontFamily: "Arial", bold: true, fill: footFill, stroke: footStroke });
+    const t = createText({ name: "Infos de collection", text, x, y: footTop, width: c.newStyle ? W * 0.5 : W * 0.34, fontSize: footSize, lineHeight: 1.15, fontFamily: "Arial", bold: true, fill: footFill, stroke: footStroke });
     layers.push(t);
     const yearPart = [c.setName.trim(), c.year.trim()].filter(Boolean).join(" ");
     const right = [c.note.trim(), yearPart].filter(Boolean).join(" · ");

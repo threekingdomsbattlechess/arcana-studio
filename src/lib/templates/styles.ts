@@ -88,6 +88,76 @@ export const STYLES: StylePreset[] = [
   { ...base, id: "sans-bordure", name: "Sans bordure", tags: ["minimaliste"], outer: { kind: "none" }, frame: { kind: "none" }, art: lin(135, "#3E5C76", "#9AB8C9"), zone: "#FFFFFFE6", zoneStroke: "#3E5C76", text: "#1B2A36", accent: "#3E5C76", borderless: true, zoneRadiusMm: 1.5 },
 ];
 
+/* ------------------------------------------------------------------ */
+/* Cadres « classiques » générés : couleur, bordure, époque               */
+/* ------------------------------------------------------------------ */
+
+/** Teintes originales par couleur de cadre (aplats et dégradés, aucune texture reprise). */
+export const FRAME_COLORS = {
+  W: { name: "Blanc", light: "#F3EEDC", dark: "#C9BE9A", zone: "#FBF8EE", accent: "#D9C27A" },
+  U: { name: "Bleu", light: "#6FA6D6", dark: "#2B5F92", zone: "#E3EEF7", accent: "#3D7DB8" },
+  B: { name: "Noir", light: "#5A5352", dark: "#25201F", zone: "#DEDAD8", accent: "#7B6E6A" },
+  R: { name: "Rouge", light: "#E07E62", dark: "#9C3A25", zone: "#F7E2D9", accent: "#C4523A" },
+  G: { name: "Vert", light: "#73A879", dark: "#2F5E37", zone: "#E1EEDF", accent: "#4C8A55" },
+  M: { name: "Or (multicolore)", light: "#E3C66E", dark: "#9C7B2C", zone: "#F8EFD2", accent: "#C9A646" },
+  A: { name: "Artefact", light: "#B9C3CA", dark: "#6E7B85", zone: "#EDF0F2", accent: "#8C99A3" },
+  L: { name: "Terrain", light: "#B89B78", dark: "#6B5238", zone: "#F1E9DD", accent: "#9C7E5A" },
+  C: { name: "Incolore", light: "#D9D5CE", dark: "#A19B91", zone: "#F4F2EE", accent: "#BDB8B0" },
+} as const;
+export type FrameColor = keyof typeof FRAME_COLORS;
+export const FRAME_BORDERS = { black: "Noire", white: "Blanche", silver: "Argent", gold: "Or", none: "Sans bordure" } as const;
+export type FrameBorder = keyof typeof FRAME_BORDERS;
+export const FRAME_ERAS = { modern: "Moderne", old: "Ancien", future: "Futuriste" } as const;
+export type FrameEra = keyof typeof FRAME_ERAS;
+
+export function classicStyleId(colors: string, border: FrameBorder, era: FrameEra): string {
+  return `classic:${colors || "C"}:${border}:${era}`;
+}
+
+/** 1 couleur : sa teinte ; 2 couleurs : hybride (dégradé gauche/droite) ; 3 et plus : or. */
+export function classicStyle(colorsIn: string, border: FrameBorder, era: FrameEra): StylePreset {
+  const keys = [...new Set(colorsIn.toUpperCase().split("").filter((k): k is FrameColor => k in FRAME_COLORS))];
+  const list: FrameColor[] = keys.length === 0 ? ["C"] : keys.length > 2 ? ["M"] : keys;
+  const a = FRAME_COLORS[list[0]!], b = FRAME_COLORS[list[1] ?? list[0]!];
+  const two = list.length === 2;
+  const frame: Paint = two ? lin(0, a.light, a.dark, b.dark, b.light) : lin(90, a.light, a.dark);
+  const zone = two ? "#F6F0DE" : a.zone;
+  const outer: Paint =
+    border === "white" ? solid("#F4F3EF") :
+    border === "silver" ? lin(135, "#7C858C", "#E4E9EC", "#8A939A") :
+    border === "gold" ? lin(135, "#8A6A1F", "#F2D982", "#9C7B2C") :
+    border === "none" ? { kind: "none" } : solid("#121212");
+  const dark = ["B"].includes(list[0]!) && !two;
+  return {
+    ...base,
+    id: classicStyleId(list.join(""), border, era),
+    name: `Classique ${list.map((k) => FRAME_COLORS[k].name).join("/")}`,
+    tags: ["classique"],
+    outer,
+    frame,
+    art: lin(135, a.dark, b.light),
+    zone,
+    zoneStroke: dark ? "#141010" : "#2A2420",
+    text: "#141010",
+    accent: two ? b.accent : a.accent,
+    titleFont: era === "old" ? "Palatino Linotype" : era === "future" ? "Trebuchet MS" : "Georgia",
+    bodyFont: era === "future" ? "Verdana" : "Georgia",
+    titleBold: true,
+    titleItalic: false,
+    zoneRadiusMm: era === "old" ? 2.4 : era === "future" ? 0 : 1,
+    strokeMm: era === "old" ? 0.45 : era === "future" ? 0.18 : 0.3,
+    dashed: false,
+    ornament: era === "future" ? "lines" : "none",
+    fullArt: false,
+    borderless: border === "none",
+    zoneOpacity: 1,
+  };
+}
+
 export function getStyle(id: string): StylePreset {
+  if (id.startsWith("classic:")) {
+    const [, colors = "C", border = "black", era = "modern"] = id.split(":");
+    return classicStyle(colors, (border in FRAME_BORDERS ? border : "black") as FrameBorder, (era in FRAME_ERAS ? era : "modern") as FrameEra);
+  }
   return STYLES.find((s) => s.id === id) ?? STYLES[0]!;
 }

@@ -48,7 +48,7 @@ export function StartScreen() {
       <div className="mt-8 grid w-full max-w-4xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Choice icon={ListOrdered} title="Créer une carte pas à pas" desc="5 étapes guidées avec aperçu : cadre, textes, illustration, symbole d'extension, infos de collection." onClick={() => openWizard()} testId="start-wizard" />
         <Choice icon={FilePlus2} title="Créer une carte vierge" desc="Format standard 63 × 88 mm ou dimensions personnalisées." onClick={() => setNewDialog("blank")} testId="start-blank" />
-        <Choice icon={LayoutTemplate} title="Utiliser un modèle" desc="14 familles de cartes × 20 styles originaux, en calques éditables." onClick={() => openDialog("templates")} testId="start-templates" />
+        <Choice icon={LayoutTemplate} title="Utiliser un modèle" desc="22 familles de cartes × 20 styles originaux, en calques éditables." onClick={() => openDialog("templates")} testId="start-templates" />
         <Choice icon={FilePlus2} title="Partir du cadre de base" desc="Un cadre simple en 9 calques éditables." onClick={() => setNewDialog("starter")} testId="start-template" />
         <Choice icon={Frame} title="Créer un cadre" desc="Éditeur de cadres : zones, ornements, ouvertures transparentes, enregistrement dans la bibliothèque." onClick={() => setNewDialog("frame")} testId="start-frame" />
         <Choice icon={Library} title="Ma bibliothèque" desc="Cadres, modèles, éléments, images et palettes enregistrés." onClick={() => openDialog("library")} testId="start-library" />

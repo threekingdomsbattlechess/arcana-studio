@@ -38,7 +38,7 @@ describe("recadrage de l'illustration", () => {
 describe("carte construite à partir d'un modèle", () => {
   it("place les textes des cinq étapes dans les zones du modèle", () => {
     const s = defaultWizardState();
-    s.texts = { mana: "{3}{R}{R}", title: "Dragon des braises", type: "Créature — Dragon", rules: "Vol", flavor: "Le ciel brûle.", stats: "5/5", signature: "Illustration : Alix" };
+    s.texts = { nickname: "", dateStamp: "", mana: "{3}{R}{R}", title: "Dragon des braises", type: "Créature — Dragon", rules: "Vol", flavor: "Le ciel brûle.", stats: "5/5", signature: "Illustration : Alix" };
     s.art.image = { assetId: "a_art", dataUrl: "data:image/png;base64,AAAA", meta: meta("a_art") };
     s.collector = { ...s.collector, number: "042", total: "300", rarity: "mythic", setCode: "drg", language: "fr", note: "Création personnelle", year: "2026" };
     const { card, assets, assetData } = buildWizardCard(s);
@@ -229,5 +229,81 @@ describe("import d'un cadre en calques", () => {
     walkLayers(buildWizardCard(s).card.faces[0]!.layers, (l) => { if (l.type === "image" && l.role === "rarity") kept = l; });
     expect(kept!.visible).toBe(true);
     expect(projectSchema.safeParse(createProject("x", card)).success).toBe(true);
+  });
+});
+
+describe("toutes les options de cadre et de modification", () => {
+  it("cadres classiques : couleur, hybride, or, bordure, époque", async () => {
+    const { classicStyle, getStyle } = await import("../templates/styles");
+    expect(classicStyle("U", "black", "modern").frame.kind).toBe("linear");
+    expect(classicStyle("WU", "white", "modern").frame).toMatchObject({ kind: "linear", angle: 0 });
+    expect(classicStyle("WUB", "gold", "old").name).toContain("Or");
+    expect(classicStyle("G", "none", "future").borderless).toBe(true);
+    expect(getStyle("classic:R:silver:old").id).toBe("classic:R:silver:old");
+  });
+
+  it("chaque effet et chaque famille produit une carte valide", async () => {
+    const { FRAME_EFFECTS } = await import("../templates/effects");
+    const { CARD_TYPES } = await import("../templates/cardTypes");
+    for (const t of CARD_TYPES) {
+      for (const e of Object.keys(FRAME_EFFECTS)) {
+        const s = defaultWizardState();
+        s.frame = { kind: "template", typeId: t.id, styleId: "classic:WU:black:modern", effects: [e as never] };
+        s.texts = textsForType(t.id, s.texts);
+        const { card } = buildWizardCard(s);
+        const r = projectSchema.safeParse(createProject("x", card));
+        expect(r.success, `${t.id} + ${e}`).toBe(true);
+      }
+    }
+  });
+
+  it("effets : couronne, ciel étoilé, sans texte, art étendu, marge d'impression", () => {
+    const s = defaultWizardState();
+    s.frame = { kind: "template", typeId: "creature", styleId: "classic:W:black:modern", effects: ["legendary", "nyx", "textless", "extended"], printMargin: true };
+    const { card } = buildWizardCard(s);
+    const ls = card.faces[0]!.layers;
+    expect(ls.some((l) => l.name === "Couronne légendaire")).toBe(true);
+    expect(ls.some((l) => l.name === "Ciel étoilé")).toBe(true);
+    expect(ls.some((l) => l.role === "text")).toBe(false);
+    const art = ls.find((l) => l.role === "art" && l.type === "rect")!;
+    expect(art.type !== "group" && art.x).toBe(0);
+    expect(card.bleedMm).toBeCloseTo(3.175);
+  });
+
+  it("bataille à l'horizontale avec défense ; textes, symbole, filigrane, collectionneur", () => {
+    const s = defaultWizardState();
+    s.frame = { kind: "template", typeId: "battle", styleId: "classic:R:black:modern" };
+    s.texts = textsForType("battle", s.texts);
+    s.texts.nickname = "Le Siège";
+    s.texts.dateStamp = "12/12/2026";
+    s.texts.rules = "Effet. (Texte de rappel.)";
+    s.textOptions = { rulesScale: 1.2, hideReminder: true };
+    s.symbol.offsetX = -1;
+    s.watermark = { ...s.watermark, mode: "letters", letters: "ar", colorLeft: "#2B5F92", colorRight: "#9C3A25" };
+    s.collector = { ...s.collector, newStyle: true, artist: "Camille", number: "42", serial: "042/500" };
+    const { card } = buildWizardCard(s);
+    expect(card.widthMm).toBe(88);
+    const all: Layer[] = [];
+    walkLayers(card.faces[0]!.layers, (l) => { all.push(l); });
+    const t = (name: string) => all.find((l): l is TextLayer => l.type === "text" && l.name === name);
+    expect(all.find((l) => l.type === "text" && l.role === "title")!.type === "text" && (all.find((l) => l.type === "text" && l.role === "title") as TextLayer).text).toBe("Le Siège");
+    expect(t("Nom d'origine")!.text).toBe("Nom de la carte");
+    expect(t("Tampon de date")!.text).toBe("12/12/2026");
+    expect((all.find((l) => l.type === "text" && l.role === "text") as TextLayer).text).toBe("Effet.");
+    expect(t("Défense")!.text).toBe("5");
+    expect(t("Filigrane")!.text).toBe("AR");
+    expect(t("Numéro de série")!.text).toBe("042/500");
+    expect(t("Infos de collection")!.text).toBe("R 0042\nARC • FR  ✒ Camille");
+  });
+});
+
+describe("sans texte", () => {
+  it("la ligne de type descend avec sa zone", () => {
+    const s = defaultWizardState();
+    s.frame = { kind: "template", typeId: "creature", styleId: "classic:W:black:modern", effects: ["textless"] };
+    const ls = buildWizardCard(s).card.faces[0]!.layers;
+    const zone = ls.find((l) => l.role === "type" && l.type === "rect")!;
+    const txt = ls.find((l) => l.role === "type" && l.type === "text")!;
+    expect(txt.type !== "group" && zone.type !== "group" && txt.y > zone.y && txt.y < zone.y + zone.height).toBe(true);
   });
 });

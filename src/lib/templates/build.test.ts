@@ -6,8 +6,8 @@ import { layerSchema } from "../document/schema";
 import { flattenLayers } from "../document/tree";
 
 describe("modèles", () => {
-  it("propose 14 familles et 20 styles", () => {
-    expect(CARD_TYPES).toHaveLength(14);
+  it("propose 22 familles et 20 styles", () => {
+    expect(CARD_TYPES).toHaveLength(22);
     expect(STYLES).toHaveLength(20);
     expect(new Set(STYLES.map((s) => s.id)).size).toBe(20);
   });
