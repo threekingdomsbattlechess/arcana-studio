@@ -10,7 +10,7 @@ import { STYLES } from "@/lib/templates/styles";
 import * as lib from "@/lib/library/store";
 import type { LibraryItem } from "@/lib/library/types";
 import { openProfile, requireLogin, useCommunity, type CommunityTab } from "@/store/community";
-import { adoptCommunityFrame, proposeLibraryItem } from "@/store/community-actions";
+import { adoptCommunityFrame, proposeLibraryItem, wizardWithCommunityFrame } from "@/store/community-actions";
 import { Avatar, ErrorText, Spinner, VoteBar, fieldCls, fmtDate } from "./parts";
 
 const TABS: { id: CommunityTab; label: string }[] = [
@@ -236,6 +236,7 @@ function FrameTile({ frame: f, tab, onChange, onOpen }: { frame: FrameSummary; t
         {f.status === "validated" && tab !== "review" && (
           <div className="mt-auto flex flex-wrap gap-1 pt-1">
             <Button size="sm" variant="primary" onClick={() => void adoptCommunityFrame(f, "card")} data-testid="frame-use">Utiliser ce cadre</Button>
+            <Button size="sm" onClick={() => void wizardWithCommunityFrame(f)} title="Créateur de carte en 5 étapes avec ce cadre" data-testid="frame-wizard">Créer pas à pas</Button>
             <Button size="sm" onClick={() => void adoptCommunityFrame(f, "variant")} title="Ouvre une copie dans l'éditeur de cadres : votre variante aura ses propres votes" data-testid="frame-variant">Créer une variante</Button>
           </div>
         )}

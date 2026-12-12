@@ -8,6 +8,7 @@ import { getState, selectProject } from "./editor";
 import { startNewProject } from "./persistence";
 import { applyFramePayload, currentFramePayload, framePreview, openFramePayloadInEditor } from "./library-actions";
 import { openSubmit, requireLogin, useCommunity } from "./community";
+import { openWizard } from "./wizard";
 
 /**
  * « Utiliser ce cadre » : récupère une copie des données éditables (l'original publié n'est jamais modifié).
@@ -30,6 +31,20 @@ export async function adoptCommunityFrame(frame: FrameSummary, mode: "card" | "v
       await startNewProject(createProject(`Carte avec ${name}`, createCard()));
     }
     return applyFramePayload(payload, name);
+  } catch (e) {
+    getState().toast(e instanceof Error ? e.message : String(e), "error");
+    return false;
+  }
+}
+
+/** « Créer pas à pas » : ouvre le créateur de carte avec une copie du cadre publié. */
+export async function wizardWithCommunityFrame(frame: FrameSummary): Promise<boolean> {
+  if (!requireLogin(() => void wizardWithCommunityFrame(frame))) return false;
+  try {
+    const { payload, name } = await api<{ payload: FramePayload; name: string }>(`/api/frames/${frame.id}/use`, { body: {} });
+    useCommunity.getState().set({ open: null });
+    openWizard({ kind: "frame", origin: "community", name, payload, communityId: frame.id });
+    return true;
   } catch (e) {
     getState().toast(e instanceof Error ? e.message : String(e), "error");
     return false;
