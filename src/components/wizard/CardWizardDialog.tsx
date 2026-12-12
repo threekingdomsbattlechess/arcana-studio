@@ -32,9 +32,15 @@ import {
   buildWizardCard,
   defaultWizardState,
   textsForType,
+  zoneBoxes,
+  ADJUST_ZONES,
+  NO_ADJUST,
+  type AdjustKey,
+  type ZoneAdjust,
   type WizardImage,
   type WizardState,
 } from "@/lib/wizard/build";
+import { mmToDoc } from "@/lib/geometry/units";
 import { canAddToCurrent, closeWizard, finishWizard, useWizard, wizardImageFromDataUrl, wizardImageFromFile } from "@/store/wizard";
 import { useAi } from "@/store/ai";
 import { errorText, generateImages, refreshAiStatus } from "@/store/ai-actions";
@@ -42,7 +48,7 @@ import { requireLogin, useCommunity } from "@/store/community";
 import { getState } from "@/store/editor";
 import { walkLayers } from "@/lib/document/tree";
 import { IconSetPanel, useIconSetLoader } from "./IconSetPanel";
-import { AdjustPanel } from "./AdjustPanel";
+import { AdjustPanel, TEXT_ZONES } from "./AdjustPanel";
 import { TKBC_SYMBOLS, renderTkbcSymbol, tkbcSymbolUrl } from "@/lib/tkbc/symbols";
 import { filesFromZip } from "./zipFiles";
 
@@ -80,7 +86,7 @@ function Tabs<T extends string>({ value, options, onChange, testId }: { value: T
 }
 
 /** Aperçu réel de la carte, recalculé après chaque modification (rendus sérialisés). */
-function Preview({ state }: { state: WizardState }) {
+function Preview({ state, update, step }: { state: WizardState; update: (f: (s: WizardState) => void) => void; step: number }) {
   const [src, setSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
@@ -100,21 +106,100 @@ function Preview({ state }: { state: WizardState }) {
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
-    }, 180);
+    }, 120);
     return () => clearTimeout(t);
   }, [state]);
+
+  // Zones réglables à la souris : textes (étape 2), illustration (étape 3)
+  const zones: AdjustKey[] = step === 1 ? TEXT_ZONES : step === 2 && state.art.image ? ["art"] : [];
+  const [zone, setZone] = useState<AdjustKey>("title");
+  const geo = useMemo(() => {
+    if (!zones.length) return null;
+    try {
+      const { card } = buildWizardCard(state);
+      return { W: mmToDoc(card.widthMm), H: mmToDoc(card.heightMm), boxes: zoneBoxes(card.faces[0]!.layers) };
+    } catch {
+      return null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, step]);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ key: AdjustKey; x: number; y: number; dx: number; dy: number } | null>(null);
+  const current = zones.includes(zone) ? zone : zones[0];
+  const setAdjust = (key: AdjustKey, patch: Partial<ZoneAdjust>) => update((s) => {
+    const prev = s.adjust?.[key] ?? NO_ADJUST;
+    s.adjust = { ...s.adjust, [key]: { ...prev, ...patch } };
+  });
+  const onDown = (key: AdjustKey) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    setZone(key);
+    const a = state.adjust?.[key] ?? NO_ADJUST;
+    drag.current = { key, x: e.clientX, y: e.clientY, dx: a.dx, dy: a.dy };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    const el = boxRef.current;
+    if (!d || !el) return;
+    const r = el.getBoundingClientRect();
+    const round = (v: number) => Math.round(Math.max(-30, Math.min(30, v)) * 10) / 10;
+    setAdjust(d.key, { dx: round(d.dx + ((e.clientX - d.x) / r.width) * 100), dy: round(d.dy + ((e.clientY - d.y) / r.height) * 100) });
+  };
+  const onUp = () => {
+    drag.current = null;
+  };
+  const onKey = (key: AdjustKey) => (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 2 : 0.3;
+    const a = state.adjust?.[key] ?? NO_ADJUST;
+    const moves: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    const m = moves[e.key];
+    if (!m) return;
+    e.preventDefault();
+    setAdjust(key, { dx: Math.round((a.dx + m[0]) * 10) / 10, dy: Math.round((a.dy + m[1]) * 10) / 10 });
+  };
+
   return (
     <div className="sticky top-0 space-y-2">
-      {src ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="Aperçu de la carte" data-testid="wizard-preview" className="w-full rounded-xl shadow-lg" />
-      ) : (
-        <div className="flex aspect-[63/88] w-full items-center justify-center rounded-xl bg-[var(--panel-2)] text-xs text-[var(--muted)]">
-          <Loader2 className="animate-spin" size={18} />
-        </div>
-      )}
+      <div ref={boxRef} className="relative select-none" data-testid="wizard-preview-box">
+        {src ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={src} alt="Aperçu de la carte" data-testid="wizard-preview" className="pointer-events-none w-full rounded-xl shadow-lg" draggable={false} />
+        ) : (
+          <div className="flex aspect-[63/88] w-full items-center justify-center rounded-xl bg-[var(--panel-2)] text-xs text-[var(--muted)]">
+            <Loader2 className="animate-spin" size={18} />
+          </div>
+        )}
+        {src && geo && zones.map((key) => {
+          const b = geo.boxes[key];
+          if (!b) return null;
+          const pad = 0.6;
+          return (
+            <div
+              key={key}
+              role="button"
+              tabIndex={0}
+              aria-label={`Déplacer : ${ADJUST_ZONES[key]}`}
+              title={`${ADJUST_ZONES[key]} : glisser pour déplacer`}
+              data-testid={`wizard-zone-${key}`}
+              aria-pressed={current === key}
+              className={cx("absolute cursor-move rounded-sm border-2 outline-none transition-colors", current === key ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]" : "border-dashed border-transparent hover:border-[var(--accent)]")}
+              style={{ left: `${(b.x / geo.W) * 100 - pad}%`, top: `${(b.y / geo.H) * 100 - pad}%`, width: `${(b.width / geo.W) * 100 + 2 * pad}%`, height: `${(b.height / geo.H) * 100 + 2 * pad}%`, touchAction: "none" }}
+              onPointerDown={onDown(key)}
+              onPointerMove={onMove}
+              onPointerUp={onUp}
+              onPointerCancel={onUp}
+              onKeyDown={onKey(key)}
+              onFocus={() => setZone(key)}
+            />
+          );
+        })}
+      </div>
       {error && <p className="text-[11px] text-[var(--danger)]">{error}</p>}
-      <p className="text-[11px] text-[var(--muted)]">Aperçu réel. Après création, chaque élément reste un calque modifiable dans l'éditeur.</p>
+      {zones.length > 0 && current ? (
+        <AdjustPanel state={state} update={update} zones={zones} zone={current} onZone={setZone} title={zones.length > 1 ? "Ajuster la position et la taille" : "Position et taille de l'image sur la carte"} />
+      ) : (
+        <p className="text-[11px] text-[var(--muted)]">Aperçu réel. Après création, chaque élément reste un calque modifiable dans l'éditeur.</p>
+      )}
     </div>
   );
 }
@@ -530,7 +615,6 @@ function TextsStep({ state, update }: { state: WizardState; update: (f: (s: Wiza
       <label className="flex items-center gap-2 text-xs"><span className="w-36">Taille du texte des règles</span><Slider label="Taille du texte des règles" min={0.6} max={1.6} step={0.05} value={state.textOptions.rulesScale} onChange={(v) => update((s) => { s.textOptions.rulesScale = v; })} testId="wizard-rules-scale" /><span className="w-10 text-right">{Math.round(state.textOptions.rulesScale * 100)} %</span></label>
       <Toggle label="Masquer les textes de rappel (entre parenthèses)" checked={state.textOptions.hideReminder} onChange={(v) => update((s) => { s.textOptions.hideReminder = v; })} testId="wizard-hide-reminder" />
       <IconSetPanel state={state} update={update} />
-      <AdjustPanel state={state} update={update} />
       <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
         <span className="flex items-center gap-1.5 text-xs font-medium"><Sparkles size={13} className="text-[var(--accent)]" /> Proposer les textes avec l'IA</span>
         {status?.chat.available ? (
@@ -664,7 +748,7 @@ function ArtStep({ state, update }: { state: WizardState; update: (f: (s: Wizard
         </div>
       )}
       {a.image && (
-        <AdjustPanel state={state} update={update} zones={["art"]} title="Position et taille de l'image sur la carte" />
+        <p className="text-[11px] text-[var(--muted)]">Pour déplacer ou agrandir l'image sur la carte (le cadre ne bouge pas) : faites-la glisser sur l'aperçu, ou utilisez les réglages sous l'aperçu.</p>
       )}
       <Field label="Signature de l'artiste" hint="Même champ qu'à l'étape 2.">
         <input className={input} value={state.texts.signature} onChange={(e) => { const v = e.target.value; update((s) => { s.texts.signature = v; }); }} maxLength={120} data-testid="wizard-art-signature" />
@@ -946,7 +1030,7 @@ function WizardInner() {
             {step === 4 && <WatermarkStep state={state} update={update} />}
             {step === 5 && <CollectorStep state={state} update={update} />}
           </section>
-          <Preview state={state} />
+          <Preview state={state} update={update} step={step} />
         </div>
       </div>
     </Dialog>

@@ -429,3 +429,38 @@ test("pas à pas : déplacer et agrandir l'illustration sans bouger le cadre", a
   const cxArt = (art.x as number) + (art.width as number) / 2, cxZone = (zone.x as number) + (zone.width as number) / 2;
   expect(cxArt - cxZone).toBeCloseTo(0.03 * CARD_W, 0);
 });
+
+test("pas à pas : glisser une zone de texte directement sur l'aperçu", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("start-wizard").click();
+  await page.getByTestId("wizard-next").click();
+  await expect(page.getByTestId("wizard-preview")).toBeVisible();
+  const zone = page.getByTestId("wizard-zone-type");
+  await expect(zone).toBeVisible();
+  const box = (await page.getByTestId("wizard-preview-box").boundingBox())!;
+  const z = (await zone.boundingBox())!;
+  // Glisse de 5 % de la largeur vers la droite et 2 % vers le bas
+  await page.mouse.move(z.x + 10, z.y + z.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(z.x + 10 + box.width * 0.025, z.y + z.height / 2 + box.height * 0.01, { steps: 3 });
+  await page.mouse.move(z.x + 10 + box.width * 0.05, z.y + z.height / 2 + box.height * 0.02, { steps: 3 });
+  await page.mouse.up();
+  await expect(zone).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("wizard-adjust-zone")).toHaveValue("type");
+  // Flèche du clavier : déplacement fin
+  await zone.press("ArrowRight");
+  await page.getByTestId("wizard-adjust-align-center").click();
+  const dx = Number(await page.getByTestId("wizard-adjust-x").inputValue());
+  const dy = Number(await page.getByTestId("wizard-adjust-y").inputValue());
+  expect(dx).toBeGreaterThan(4.5);
+  expect(dx).toBeLessThan(6);
+  expect(dy).toBeGreaterThan(1.3);
+  expect(dy).toBeLessThan(2.7);
+  await page.getByTestId("wizard-finish").click();
+  const all = flat((await readProject(page)).project.cards[0]!.faces[0]!.layers);
+  const type = all.find((l) => l.type === "text" && l.role === "type")!;
+  const zoneRect = all.find((l) => l.type === "rect" && l.role === "type")!;
+  const dxPct = (((type.x as number) - (zoneRect.x as number)) / CARD_W) * 100;
+  expect(dxPct).toBeGreaterThan(dx);
+  expect(type.align).toBe("center");
+});

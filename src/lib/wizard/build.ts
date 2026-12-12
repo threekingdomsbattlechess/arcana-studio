@@ -460,6 +460,37 @@ function adjustTargets(layers: Layer[], key: AdjustKey): Layer[] {
   }
 }
 
+/**
+ * Boîtes des zones réglables sur la carte construite (unités du document), pour les
+ * sélectionner et les glisser directement sur l'aperçu.
+ */
+export function zoneBoxes(layers: Layer[]): Partial<Record<AdjustKey, Box>> {
+  const out: Partial<Record<AdjustKey, Box>> = {};
+  for (const key of Object.keys(ADJUST_ZONES) as AdjustKey[]) {
+    const bs = adjustTargets(layers, key)
+      .filter((l) => l.visible)
+      .map((l) => {
+        if (l.type === "text") {
+          const lines = Math.max(1, l.text.split("\n").length);
+          return { x: l.x, y: l.y, width: l.width, height: Math.max(l.autoHeight ? 0 : l.height, l.fontSize * l.lineHeight * lines) };
+        }
+        if (l.type === "group") {
+          const b = groupBounds(l);
+          if (!b) return null;
+          // Mise à l'échelle du groupe autour de son origine
+          const x0 = b.x - l.x, y0 = b.y - l.y;
+          return { x: l.x + x0 * l.scaleX, y: l.y + y0 * l.scaleY, width: b.width * l.scaleX, height: b.height * l.scaleY };
+        }
+        return boxOf(l);
+      })
+      .filter((b): b is Box => !!b && b.width > 0 && b.height > 0);
+    if (!bs.length) continue;
+    const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y));
+    out[key] = { x, y, width: Math.max(...bs.map((b) => b.x + b.width)) - x, height: Math.max(...bs.map((b) => b.y + b.height)) - y };
+  }
+  return out;
+}
+
 export function applyAdjustments(layers: Layer[], state: Pick<WizardState, "adjust" | "inlineIcons">, W: number, H: number) {
   for (const [key, a] of Object.entries(state.adjust ?? {}) as [AdjustKey, ZoneAdjust | undefined][]) {
     if (!a) continue;
