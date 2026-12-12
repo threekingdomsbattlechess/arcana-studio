@@ -167,3 +167,45 @@ test("pas à pas avec un cadre de la bibliothèque ; ajout au projet ouvert", as
   layers = proj.cards[1]!.faces[0]!.layers;
   expect(flat(layers).find((l) => l.type === "text" && l.role === "title")!.text).toBe("Deuxième carte");
 });
+
+test("pas à pas : importer un cadre en image (fenêtre transparente détectée)", async ({ page }) => {
+  const { PNG } = await import("pngjs");
+  const f = new PNG({ width: 252, height: 352 });
+  for (let y = 0; y < 352; y++) for (let x = 0; x < 252; x++) {
+    const i = (252 * y + x) * 4;
+    const win = x >= 20 && x < 232 && y >= 40 && y < 200;
+    f.data[i] = 30; f.data[i + 1] = 160; f.data[i + 2] = 40; f.data[i + 3] = win ? 0 : 255;
+  }
+  await page.goto("/");
+  await page.getByTestId("start-wizard").click();
+  await page.getByTestId("wizard-source-import").click();
+  await page.getByTestId("wizard-frame-file").setInputFiles({ name: "mon-cadre.png", mimeType: "image/png", buffer: PNG.sync.write(f) });
+  await expect(page.getByTestId("wizard-frame-import-info")).toContainText("Fenêtre transparente détectée");
+  await expect(page.getByTestId("wizard-frame-chosen")).toContainText("mon-cadre");
+  await page.getByTestId("wizard-step-art").click();
+  await page.getByTestId("wizard-art-file").setInputFiles({ name: "art.png", mimeType: "image/png", buffer: makeTestPng() });
+  await expect(page.getByTestId("wizard-art-controls")).toBeVisible();
+  await page.getByTestId("wizard-finish").click();
+  await expect(page.getByTestId("card-wizard")).toHaveCount(0);
+
+  const { project } = await readProject(page);
+  const layers = project.cards[0]!.faces[0]!.layers;
+  const frame = layers.find((l) => l.type === "group")!;
+  const art = layers.find((l) => l.type === "image" && l.role === "art")!;
+  expect(layers.indexOf(art)).toBeLessThan(layers.indexOf(frame));
+  // Fenêtre détectée sur une version réduite, avec une marge d'une cellule (≈ 3 px sur 744)
+  expect(Math.abs(art.x - (20 / 252) * CARD_W)).toBeLessThan(10);
+  expect(Math.abs(art.y - (40 / 352) * CARD_H)).toBeLessThan(10);
+  expect(art.x).toBeLessThanOrEqual((20 / 252) * CARD_W + 0.5);
+  expect(Object.keys(project.assets)).toHaveLength(2);
+  // Rendu : l'illustration est visible à travers la fenêtre, le cadre vert autour
+  const { png } = await exportPng(page);
+  const px = (x: number, y: number) => { const i = (Math.round(y * png.height) * png.width + Math.round(x * png.width)) * 4; return [png.data[i]!, png.data[i + 1]!, png.data[i + 2]!]; };
+  expect(px(0.3, 0.35)[0]).toBeGreaterThan(180); // moitié rouge de l'illustration
+  expect(px(0.03, 0.8)[1]).toBeGreaterThan(130); // bord vert du cadre
+
+  // Le cadre est aussi enregistré dans la bibliothèque
+  await page.getByTestId("btn-library").click();
+  await page.getByTestId("library-tab-frame").click();
+  await expect(page.getByTestId("library-item-mon-cadre")).toBeVisible();
+});
