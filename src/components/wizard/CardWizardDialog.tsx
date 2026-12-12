@@ -11,9 +11,9 @@ import { Button, Slider, Toggle, cx } from "../ui/primitives";
 import { faceThumbnail } from "../canvas/offscreen";
 import { CARD_TYPES } from "@/lib/templates/cardTypes";
 import { STYLES } from "@/lib/templates/styles";
-import { ACCEPT_ATTR, loadImage } from "@/lib/assets/import";
+import { ACCEPT_ATTR, MAX_IMAGE_BYTES, guessType, loadImage } from "@/lib/assets/import";
 import { parseItemFile } from "@/lib/library/types";
-import { findTransparentWindow, framePayloadFromImage } from "@/lib/wizard/importFrame";
+import { findTransparentWindow, framePayloadFromImage, framePayloadFromLayers, guessLayerRole, type ImportedLayer } from "@/lib/wizard/importFrame";
 import { framePreview } from "@/store/library-actions";
 import * as lib from "@/lib/library/store";
 import type { FramePayload, LibraryItem } from "@/lib/library/types";
@@ -37,6 +37,7 @@ import { useAi } from "@/store/ai";
 import { errorText, generateImages, refreshAiStatus } from "@/store/ai-actions";
 import { requireLogin, useCommunity } from "@/store/community";
 import { getState } from "@/store/editor";
+import { walkLayers } from "@/lib/document/tree";
 
 const STEPS = [
   { id: "frame", label: "Cadre" },
@@ -233,11 +234,91 @@ function FrameStep({ state, update }: { state: WizardState; update: (f: (s: Wiza
           )}
         </div>
       )}
-      {source === "import" && <ImportFrame onFrame={(name, payload) => update((s) => { s.frame = { kind: "frame", origin: "import", name, payload }; })} />}
+      {source === "import" && <ImportFrame onFrame={(name, payload) => update((s) => {
+        s.frame = { kind: "frame", origin: "import", name, payload };
+        // Le cadre a son propre symbole d'extension : on le garde par défaut
+        let own = false;
+        walkLayers(payload.layers, (l) => { if (l.role === "rarity") own = true; });
+        if (own) s.symbol.mode = "none";
+      })} />}
       {fr.kind === "frame" && <p className="text-xs" data-testid="wizard-frame-chosen">Cadre choisi : <strong>{fr.name}</strong>{fr.origin === "community" ? " (communauté)" : fr.origin === "import" ? " (importé)" : " (bibliothèque)"}</p>}
       {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
     </div>
   );
+}
+
+/** Fichiers images d'une archive ZIP (dossiers ignorés, fichiers cachés et __MACOSX exclus). */
+async function filesFromZip(zip: File): Promise<File[]> {
+  const { unzipSync } = await import("fflate");
+  const entries = unzipSync(new Uint8Array(await zip.arrayBuffer()), {
+    filter: (f) => !f.name.endsWith("/") && !/(^|\/)(__MACOSX|\.)/.test(f.name) && /\.(png|webp|jpe?g|svg)$/i.test(f.name) && f.originalSize <= MAX_IMAGE_BYTES,
+  });
+  const names = Object.keys(entries).sort((a, b) => a.localeCompare(b, "fr", { numeric: true }));
+  if (names.length === 0) throw new Error("L'archive ne contient aucune image PNG, WebP, JPEG ou SVG.");
+  if (names.length > 80) throw new Error("Trop de calques dans l'archive (80 au maximum).");
+  return names.map((n) => {
+    const base = n.split("/").pop()!;
+    const type = guessType(base);
+    return new File([entries[n]!.slice().buffer as ArrayBuffer], base, { type });
+  });
+}
+
+/** Cadre en calques : chaque image recadrée sur son contenu ; fenêtre détectée sur l'empilement. */
+async function layeredFrame(files: File[]) {
+  const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true }));
+  const decoded = [];
+  for (const f of sorted) {
+    const img = await wizardImageFromFile(f);
+    decoded.push({ file: f, img, el: await loadImage(img.dataUrl) });
+  }
+  const srcW = decoded[0]!.img.meta.width, srcH = decoded[0]!.img.meta.height;
+  const odd = decoded.filter((d) => d.img.meta.width !== srcW || d.img.meta.height !== srcH);
+  if (odd.length) throw new Error(`Tous les calques doivent avoir la même taille (${srcW} × ${srcH}) : ${odd.map((d) => d.file.name).join(", ")}.`);
+  // Empilement réduit pour trouver la fenêtre transparente
+  const cw = 240, ch = Math.max(1, Math.round((cw * srcH) / srcW));
+  const comp = document.createElement("canvas");
+  comp.width = cw;
+  comp.height = ch;
+  const cctx = comp.getContext("2d")!;
+  const full = document.createElement("canvas");
+  full.width = srcW;
+  full.height = srcH;
+  const fctx = full.getContext("2d", { willReadFrequently: true })!;
+  const layers: ImportedLayer[] = [];
+  for (const d of decoded) {
+    const name = d.file.name.replace(/\.[^.]+$/, "");
+    const { isText } = guessLayerRole(name);
+    if (!isText) cctx.drawImage(d.el, 0, 0, cw, ch);
+    fctx.clearRect(0, 0, srcW, srcH);
+    fctx.drawImage(d.el, 0, 0, srcW, srcH);
+    const px = fctx.getImageData(0, 0, srcW, srcH).data;
+    let x0 = srcW, y0 = srcH, x1 = -1, y1 = -1;
+    for (let y = 0; y < srcH; y++) for (let x = 0; x < srcW; x++) {
+      if (px[(y * srcW + x) * 4 + 3]! > 0) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+    if (x1 < 0) {
+      layers.push({ name, image: null, bbox: null });
+      continue;
+    }
+    const bbox = { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+    const crop = document.createElement("canvas");
+    crop.width = bbox.width;
+    crop.height = bbox.height;
+    crop.getContext("2d")!.drawImage(full, bbox.x, bbox.y, bbox.width, bbox.height, 0, 0, bbox.width, bbox.height);
+    const cropped = await wizardImageFromDataUrl(crop.toDataURL("image/png"), name);
+    layers.push({ name, image: { meta: cropped.meta, dataUrl: cropped.dataUrl }, bbox });
+  }
+  const data = cctx.getImageData(0, 0, cw, ch).data;
+  const alpha = new Uint8Array(cw * ch);
+  for (let i = 0; i < cw * ch; i++) alpha[i] = data[i * 4 + 3]!;
+  const win = findTransparentWindow(alpha, cw, ch);
+  const r = framePayloadFromLayers(layers, srcW, srcH, win);
+  return { ...r, count: layers.filter((l) => l.image).length };
 }
 
 /** Import d'un cadre : image (fenêtre transparente détectée) ou fichier de cadre Arcana. */
@@ -247,22 +328,41 @@ function ImportFrame({ onFrame }: { onFrame: (name: string, payload: FramePayloa
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
   const [info, setInfo] = useState<{ text: string; warn: boolean } | null>(null);
-  const take = async (f: File | undefined) => {
-    if (!f) return;
+  const take = async (input: File[]) => {
+    if (!input.length) return;
     setBusy(true);
     setInfo(null);
     try {
-      let name = f.name.replace(/\.(arcana-frame\.json|json|png|jpe?g|webp|svg)$/i, "").slice(0, 120) || "Cadre importé";
-      let payload: FramePayload;
       const notes: string[] = [];
       let warn = false;
-      if (/\.json$/i.test(f.name)) {
-        const item = parseItemFile(await f.text());
+      let name: string;
+      let payload: FramePayload;
+      const zip = input.find((f) => /\.zip$/i.test(f.name));
+      const json = input.find((f) => /\.json$/i.test(f.name));
+      const images = input.filter((f) => !/\.(zip|json)$/i.test(f.name));
+      if (json) {
+        const item = parseItemFile(await json.text());
         if (item.payload.kind !== "frame") throw new Error("Ce fichier n'est pas un cadre (c'est une ressource d'un autre type).");
         payload = item.payload.data;
         name = item.name;
         notes.push("Fichier de cadre importé : ses zones (titre, type, capacités…) sont utilisées.");
+      } else if (zip || images.length > 1) {
+        const files = zip ? await filesFromZip(zip) : images;
+        name = (zip ?? images[0]!).name.replace(/\.[^.]+$/, "").replace(/^\d+[_\-\s]*/, "").slice(0, 120) || "Cadre en calques";
+        if (zip) name = zip.name.replace(/\.zip$/i, "").slice(0, 120);
+        const r = await layeredFrame(files);
+        payload = r.payload;
+        notes.push(`${r.count} calque(s) importé(s), un par fichier, dans l'ordre des noms (le premier tout en bas).`);
+        const labels: Record<string, string> = { art: "illustration", title: "titre", type: "type", text: "règles", stats: "force/endurance", rarity: "symbole d'extension", mana: "coût de mana", loyalty: "loyauté", flavor: "ambiance", signature: "signature" };
+        if (r.roles.length) notes.push(`Zones reconnues : ${[...new Set(r.roles)].map((x) => labels[x] ?? x).join(", ")}.`);
+        if (r.hiddenTexts.length) notes.push(`Textes d'exemple en image masqués et remplacés par des textes modifiables : ${r.hiddenTexts.join(", ")}.`);
+        if (!r.roles.includes("art")) {
+          warn = true;
+          notes.push("Aucune fenêtre d'illustration trouvée (calque « illustration » ou zone transparente).");
+        }
       } else {
+        const f = images[0]!;
+        name = f.name.replace(/\.(png|jpe?g|webp|svg)$/i, "").slice(0, 120) || "Cadre importé";
         const img = await wizardImageFromFile(f);
         const el = await loadImage(img.dataUrl);
         const w = 240, h = Math.max(1, Math.round((w * img.meta.height) / Math.max(1, img.meta.width)));
@@ -302,11 +402,11 @@ function ImportFrame({ onFrame }: { onFrame: (name: string, payload: FramePayloa
   };
   return (
     <div className="space-y-2">
-      <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); void take(e.dataTransfer.files[0]); }} className={cx("flex flex-col items-center gap-2 rounded-lg border border-dashed p-4 text-xs", drag ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)]")}>
+      <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); void take([...e.dataTransfer.files]); }} className={cx("flex flex-col items-center gap-2 rounded-lg border border-dashed p-4 text-xs", drag ? "border-[var(--accent)] bg-[var(--panel-3)]" : "border-[var(--border)]")}>
         <Button size="sm" disabled={busy} onClick={() => ref.current?.click()}>{busy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} Importer un cadre</Button>
-        <span className="text-center text-[11px] text-[var(--muted)]">Image PNG, WebP ou SVG (fenêtre d'illustration transparente), ou fichier de cadre Arcana (.arcana-frame.json). Glisser-déposer possible.</span>
+        <span className="text-center text-[11px] text-[var(--muted)]">Une image PNG, WebP ou SVG (fenêtre d'illustration transparente) ; un cadre en calques : archive ZIP ou plusieurs PNG de même taille (un calque par fichier, ordre des noms, zones reconnues par leur nom : nom, type, règles, stats, symbole, illustration…) ; ou un fichier de cadre Arcana (.arcana-frame.json). Glisser-déposer possible.</span>
       </div>
-      <input ref={ref} type="file" hidden accept={`${ACCEPT_ATTR},.json`} data-testid="wizard-frame-file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void take(f); }} />
+      <input ref={ref} type="file" hidden multiple accept={`${ACCEPT_ATTR},.json,.zip,application/zip`} data-testid="wizard-frame-file" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; void take(f); }} />
       <Toggle label="Enregistrer aussi le cadre dans ma bibliothèque" checked={save} onChange={setSave} testId="wizard-frame-save" />
       {info && <p className={cx("text-xs", info.warn ? "text-[var(--warning,#e0a030)]" : "text-[var(--muted)]")} data-testid="wizard-frame-import-info">{info.text}</p>}
     </div>
@@ -492,7 +592,7 @@ function SymbolStep({ state, update }: { state: WizardState; update: (f: (s: Wiz
   return (
     <div className="space-y-3">
       <p className="text-xs text-[var(--muted)]">Le symbole se place à droite de la ligne de type. Sa couleur suit la rareté.</p>
-      <Tabs value={s.mode} testId="wizard-symbol-mode" onChange={(mode) => update((st) => { st.symbol.mode = mode; })} options={[{ value: "generated", label: "Symbole original" }, { value: "image", label: "Mon image" }, { value: "none", label: "Aucun" }]} />
+      <Tabs value={s.mode} testId="wizard-symbol-mode" onChange={(mode) => update((st) => { st.symbol.mode = mode; })} options={[{ value: "generated", label: "Symbole original" }, { value: "image", label: "Mon image" }, { value: "none", label: "Aucun (ou celui du cadre)" }]} />
       <Field label="Rareté">
         <select className={input} data-testid="wizard-rarity" value={state.collector.rarity} onChange={(e) => { const r = e.target.value as (typeof RARITIES)[number]; update((st) => { st.collector.rarity = r; }); }}>
           {RARITIES.map((r) => <option key={r} value={r}>{RARITY_LABELS[r]}</option>)}

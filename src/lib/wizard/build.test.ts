@@ -160,3 +160,74 @@ describe("import d'un cadre en image", () => {
     expect(projectSchema.safeParse(createProject("x", card)).success).toBe(true);
   });
 });
+
+describe("import d'un cadre en calques", () => {
+  it("devine les rôles d'après les noms de fichiers", async () => {
+    const { guessLayerRole } = await import("./importFrame");
+    const r = (n: string) => guessLayerRole(n);
+    expect(r("01_bordure_noire")).toEqual({ role: "outer", isText: false });
+    expect(r("02_fond_pastel")).toEqual({ role: "background", isText: false });
+    expect(r("04_cartouche_nom")).toEqual({ role: "title", isText: false });
+    expect(r("05_texte_nom")).toEqual({ role: "title", isText: true });
+    expect(r("12_illustration").role).toBe("art");
+    expect(r("13_cadre_image")).toEqual({ role: "", isText: false });
+    expect(r("15_bandeau_type")).toEqual({ role: "type", isText: false });
+    expect(r("16_texte_type")).toEqual({ role: "type", isText: true });
+    expect(r("17_symbole_edition")).toEqual({ role: "rarity", isText: false });
+    expect(r("18_panneau_regles")).toEqual({ role: "text", isText: false });
+    expect(r("22_cartouche_stats")).toEqual({ role: "stats", isText: false });
+    expect(r("23_texte_stats")).toEqual({ role: "stats", isText: true });
+  });
+
+  it("construit un cadre éditable, place les textes dans les cartouches et remplace le symbole", async () => {
+    const { framePayloadFromLayers } = await import("./importFrame");
+    const L = (name: string, bbox: [number, number, number, number] | null) => ({
+      name,
+      bbox: bbox && { x: bbox[0], y: bbox[1], width: bbox[2], height: bbox[3] },
+      image: bbox && { meta: meta(`a_${name}`, bbox[2], bbox[3]), dataUrl: "data:image/png;base64,AAAA" },
+    });
+    const { payload, roles, hiddenTexts } = framePayloadFromLayers([
+      L("01_bordure_noire", [19, 16, 712, 1018]),
+      L("04_cartouche_nom", [49, 86, 652, 100]),
+      L("05_texte_nom", [79, 129, 266, 21]),
+      L("12_illustration", null),
+      L("13_cadre_image", [46, 196, 659, 456]),
+      L("15_bandeau_type", [50, 657, 650, 69]),
+      L("17_symbole_edition", [626, 661, 60, 60]),
+      L("18_panneau_regles", [50, 735, 650, 252]),
+      L("22_cartouche_stats", [571, 932, 130, 76]),
+      L("23_texte_stats", [605, 958, 62, 27]),
+    ], 750, 1050, { x: 60 / 750, y: 205 / 1050, width: 630 / 750, height: 440 / 1050 });
+    expect(new Set(roles)).toEqual(new Set(["title", "art", "type", "rarity", "text", "stats"]));
+    expect(hiddenTexts).toEqual(["05_texte_nom", "23_texte_stats"]);
+    // Zone d'illustration à l'emplacement du calque « illustration » (vide → fenêtre détectée), sous le cadre image
+    const names = payload.layers.map((l) => l.name);
+    expect(names.indexOf("Zone : illustration")).toBeLessThan(names.indexOf("13_cadre_image"));
+
+    const s = defaultWizardState();
+    s.frame = { kind: "frame", origin: "import", name: "Calques", payload };
+    s.texts = { ...s.texts, title: "Fée des pinceaux", stats: "3/3" };
+    s.art.image = { assetId: "a_art", dataUrl: "data:image/png;base64,BBBB", meta: meta("a_art") };
+    const { card } = buildWizardCard(s);
+    const ls = card.faces[0]!.layers;
+    const t = texts(ls);
+    const title = t.find((l) => l.role === "title")!;
+    const k = mmToDoc(63) / 750;
+    expect(title.text).toBe("Fée des pinceaux");
+    expect(title.y).toBeGreaterThan(86 * k);
+    expect(title.y).toBeLessThan(186 * k);
+    expect(t.find((l) => l.role === "stats")!.text).toBe("3/3");
+    // Le symbole du cadre est masqué et remplacé à la même place
+    let frameSym: Layer | null = null;
+    walkLayers(ls, (l) => { if (l.type === "image" && l.role === "rarity") frameSym = l; });
+    expect(frameSym!.visible).toBe(false);
+    const sym = ls.find((l) => l.role === "rarity" && l.type === "group")!;
+    expect(sym).toBeDefined();
+    // Symbole « aucun » : celui du cadre reste visible
+    s.symbol.mode = "none";
+    let kept: Layer | null = null;
+    walkLayers(buildWizardCard(s).card.faces[0]!.layers, (l) => { if (l.type === "image" && l.role === "rarity") kept = l; });
+    expect(kept!.visible).toBe(true);
+    expect(projectSchema.safeParse(createProject("x", card)).success).toBe(true);
+  });
+});
